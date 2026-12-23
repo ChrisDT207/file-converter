@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Windows;
 using FileConverter.Core.Interfaces;
 using FileConverter.Core.Models;
+using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 
 namespace FileConverter.Desktop.Bridge;
@@ -60,7 +61,10 @@ public class IpcBridge
 
         try
         {
-            var responseData = await HandleActionAsync(request.Action, request.Payload, request.Id);
+            // Files dropped on or pasted into the page travel alongside the message; only the host can see their paths.
+            var responseData = request.Action.Equals("resolveFiles", StringComparison.OrdinalIgnoreCase)
+                ? _fileSystemService.InspectFiles(e.AdditionalObjects.OfType<CoreWebView2File>().Select(f => f.Path).Where(p => !string.IsNullOrEmpty(p)))
+                : await HandleActionAsync(request.Action, request.Payload, request.Id);
             SendSuccess(request.Id, request.Action, responseData);
         }
         catch (Exception ex)
@@ -87,7 +91,7 @@ public class IpcBridge
 
             case "getconversionmatrix":
             {
-                return ConversionRegistry.GetAllMatrix(_binaryLocator);
+                return await Task.Run(_orchestrator.GetAllTargets);
             }
 
             case "gettargetformats":
@@ -104,7 +108,7 @@ public class IpcBridge
                         ext = prop.GetString() ?? string.Empty;
                     }
                 }
-                return ConversionRegistry.GetAvailableTargetsForExtension(ext, _binaryLocator);
+                return _orchestrator.GetAvailableTargets(ext);
             }
 
             case "getmimeinfo":
@@ -144,7 +148,7 @@ public class IpcBridge
             {
                 var files = await _dialogService.ShowOpenFileDialogAsync(
                     "Select Files to Convert", 
-                    "All Supported Formats (*.*)|*.*|Documents (*.docx;*.doc;*.odt;*.rtf;*.txt;*.md;*.html;*.epub;*.pdf)|*.docx;*.doc;*.docm;*.odt;*.rtf;*.txt;*.md;*.html;*.xhtml;*.epub;*.mobi;*.azw3;*.fb2;*.latex;*.tex;*.rst;*.org;*.wpd;*.pages;*.pdf|Spreadsheets & Data (*.xlsx;*.xls;*.ods;*.csv;*.tsv;*.json;*.xml;*.yaml)|*.xlsx;*.xls;*.xlsm;*.xlsb;*.ods;*.csv;*.tsv;*.json;*.xml;*.yaml;*.yml;*.numbers|Presentations (*.pptx;*.ppt;*.odp;*.key)|*.pptx;*.ppt;*.pptm;*.odp;*.key|Images & RAW (*.jpg;*.png;*.webp;*.avif;*.gif;*.tiff;*.bmp;*.ico;*.heic;*.psd;*.svg;*.cr2;*.nef;*.arw;*.dng)|*.jpg;*.jpeg;*.png;*.webp;*.avif;*.gif;*.tiff;*.tif;*.bmp;*.ico;*.heic;*.heif;*.psd;*.svg;*.eps;*.ai;*.tga;*.hdr;*.exr;*.dds;*.pcx;*.pnm;*.xpm;*.j2k;*.jp2;*.cr2;*.cr3;*.nef;*.arw;*.dng;*.raf;*.orf;*.rw2|Audio (*.mp3;*.wav;*.flac;*.aac;*.ogg;*.m4a;*.opus)|*.mp3;*.wav;*.flac;*.aac;*.ogg;*.oga;*.m4a;*.wma;*.alac;*.aiff;*.opus;*.amr;*.au;*.voc|Video (*.mp4;*.mkv;*.mov;*.avi;*.webm)|*.mp4;*.mkv;*.mov;*.avi;*.webm;*.flv;*.wmv;*.m4v;*.3gp;*.ts;*.m2ts;*.vob;*.ogv;*.asf;*.rmvb|3D Models (*.obj;*.stl;*.gltf;*.glb;*.ply;*.fbx;*.blend)|*.obj;*.stl;*.gltf;*.glb;*.ply;*.fbx;*.dae;*.3ds;*.blend|Archives (*.zip;*.7z;*.tar;*.tar.gz;*.rar;*.iso)|*.zip;*.7z;*.tar;*.tar.gz;*.tgz;*.tar.bz2;*.xz;*.wim;*.rar;*.iso;*.cab;*.gz",
+                    "All Supported Formats (*.*)|*.*|Documents (*.docx;*.doc;*.odt;*.rtf;*.txt;*.md;*.html;*.epub;*.pdf)|*.docx;*.doc;*.docm;*.odt;*.rtf;*.txt;*.md;*.html;*.xhtml;*.epub;*.mobi;*.azw3;*.fb2;*.latex;*.tex;*.rst;*.org;*.wpd;*.pages;*.pdf|Spreadsheets & Data (*.xlsx;*.xls;*.ods;*.csv;*.tsv;*.json;*.xml;*.yaml)|*.xlsx;*.xls;*.xlsm;*.xlsb;*.ods;*.csv;*.tsv;*.json;*.jsonl;*.xml;*.yaml;*.yml;*.numbers|Presentations (*.pptx;*.ppt;*.odp;*.key)|*.pptx;*.ppt;*.pptm;*.odp;*.key|Images & RAW (*.jpg;*.png;*.webp;*.avif;*.gif;*.tiff;*.bmp;*.ico;*.heic;*.psd;*.svg;*.cr2;*.nef;*.arw;*.dng)|*.jpg;*.jpeg;*.png;*.webp;*.avif;*.gif;*.tiff;*.tif;*.bmp;*.ico;*.heic;*.heif;*.psd;*.svg;*.eps;*.ai;*.tga;*.hdr;*.exr;*.dds;*.pcx;*.pnm;*.xpm;*.j2k;*.jp2;*.cr2;*.cr3;*.nef;*.arw;*.dng;*.raf;*.orf;*.rw2|Audio (*.mp3;*.wav;*.flac;*.aac;*.ogg;*.m4a;*.opus)|*.mp3;*.wav;*.flac;*.aac;*.ogg;*.oga;*.m4a;*.wma;*.alac;*.aiff;*.opus;*.amr;*.au;*.voc|Video (*.mp4;*.mkv;*.mov;*.avi;*.webm)|*.mp4;*.mkv;*.mov;*.avi;*.webm;*.flv;*.wmv;*.m4v;*.3gp;*.ts;*.m2ts;*.vob;*.ogv;*.asf;*.rmvb|3D Models (*.obj;*.stl;*.gltf;*.glb;*.ply;*.fbx;*.blend)|*.obj;*.stl;*.gltf;*.glb;*.ply;*.fbx;*.dae;*.3ds;*.3mf;*.blend|Archives (*.zip;*.7z;*.tar;*.tar.gz;*.rar;*.iso)|*.zip;*.7z;*.tar;*.tar.gz;*.tgz;*.tar.bz2;*.xz;*.wim;*.rar;*.iso;*.cab;*.gz",
                     multiSelect: true
                 );
 

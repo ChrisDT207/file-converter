@@ -1,136 +1,145 @@
+using System.Buffers.Binary;
+using System.Text;
+using System.Text.Json.Nodes;
 using Assimp;
 using CliWrap;
 using FileConverter.Core.Interfaces;
-using Microsoft.Extensions.Logging;
+using FileConverter.Core.Models;
 
 namespace FileConverter.Infrastructure.Converters;
 
 public class AssimpModelConverter : IFileConverter
 {
+    private static readonly HashSet<string> Sources = new() { "obj", "stl", "gltf", "glb", "ply", "fbx", "dae", "3ds", "3mf" };
+
+    // Exact exporter ids: matching on the extension alone picks the obsolete glTF 1.0 writer.
+    private static readonly Dictionary<string, string> Exporters = new()
+    {
+        ["obj"] = "obj", ["stl"] = "stlb", ["ply"] = "plyb", ["dae"] = "collada", ["3ds"] = "3ds", ["gltf"] = "gltf2", ["glb"] = "gltf2", ["3mf"] = "3mf"
+    };
+
     private readonly IBinaryLocator _binaryLocator;
-    private readonly ILogger<AssimpModelConverter> _logger;
 
-    private static readonly HashSet<string> ModelSourceExts = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "obj", "stl", "gltf", "glb", "ply", "fbx", "dae", "3ds", "blend"
-    };
+    public AssimpModelConverter(IBinaryLocator binaryLocator) => _binaryLocator = binaryLocator;
 
-    private static readonly HashSet<string> ModelTargetExts = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "obj", "stl", "gltf", "glb", "ply", "dae", "3ds"
-    };
-
-    public AssimpModelConverter(IBinaryLocator binaryLocator, ILogger<AssimpModelConverter> logger)
-    {
-        _binaryLocator = binaryLocator;
-        _logger = logger;
-    }
-
-    public string Name => "Assimp 3D Mesh Engine";
+    public string Name => "Assimp 3D engine";
     public int Priority => 80;
-
     public bool IsAvailable() => true;
 
     public bool CanConvert(string sourceExtension, string targetExtension)
     {
-        var src = sourceExtension.TrimStart('.').ToLowerInvariant();
-        var tgt = targetExtension.TrimStart('.').ToLowerInvariant();
-
-        if (src == tgt) return false;
-
-        // Assimp cannot export to .blend
-        if (tgt == "blend") return false;
-
-        // If source is .blend, requires Blender CLI
-        if (src == "blend" && !_binaryLocator.IsBinaryAvailable("blender"))
+        if (sourceExtension == targetExtension) return false;
+        if (NeedsBlender(sourceExtension, targetExtension))
         {
-            return false;
+            return _binaryLocator.IsBinaryAvailable("blender") &&
+                   (sourceExtension is "blend" or "obj" or "stl" or "ply" or "gltf" or "glb") &&
+                   (targetExtension is "fbx" or "obj" or "stl" or "ply" or "glb" or "gltf");
         }
-
-        // Export to FBX is only possible via Blender CLI
-        if (tgt == "fbx")
-        {
-            return _binaryLocator.IsBinaryAvailable("blender");
-        }
-
-        return ModelSourceExts.Contains(src) && ModelTargetExts.Contains(tgt);
+        return Sources.Contains(sourceExtension) && Exporters.ContainsKey(targetExtension);
     }
 
-    public async Task<string> ConvertAsync(
-        string sourcePath, 
-        string targetExtension, 
-        string outputDir, 
-        IProgress<int>? progress = null, 
-        CancellationToken ct = default)
+    private static bool NeedsBlender(string source, string target) => source == "blend" || target == "fbx";
+
+    public async Task<IReadOnlyList<string>> ConvertAsync(
+        string sourcePath, string targetExtension, string outputDir, IProgress<int>? progress = null, CancellationToken ct = default)
     {
-        var cleanTarget = targetExtension.TrimStart('.').ToLowerInvariant();
-        var srcExt = Path.GetExtension(sourcePath).TrimStart('.').ToLowerInvariant();
-        var baseName = Path.GetFileNameWithoutExtension(sourcePath);
-        var outputPath = Path.Combine(outputDir, $"{baseName}.{cleanTarget}");
+        var source = FormatPath.GetExtension(sourcePath);
+        var output = Path.Combine(outputDir, $"{FormatPath.GetBaseName(sourcePath)}.{targetExtension}");
 
-        Directory.CreateDirectory(outputDir);
-        progress?.Report(20);
+        if (NeedsBlender(source, targetExtension)) await RunBlenderAsync(sourcePath, source, output, targetExtension, ct);
+        else await Task.Run(() => RunAssimp(sourcePath, output, targetExtension), ct);
+        return new[] { output };
+    }
 
-        // Blender file conversion via Blender CLI
-        if (srcExt == "blend" && _binaryLocator.IsBinaryAvailable("blender"))
+    private static void RunAssimp(string sourcePath, string output, string target)
+    {
+        using var context = new AssimpContext();
+        var scene = context.ImportFile(sourcePath, PostProcessSteps.Triangulate | PostProcessSteps.GenerateNormals | PostProcessSteps.JoinIdenticalVertices);
+        if (scene is not { MeshCount: > 0 }) throw new InvalidDataException("No 3D geometry was found in this file.");
+
+        if (target != "glb")
         {
-            var blenderExe = _binaryLocator.GetBinaryPathOrThrow("blender");
-            var pythonScript = $"import bpy; bpy.ops.wm.open_mainfile(filepath='{sourcePath.Replace("\\", "/")}'); ";
-            if (cleanTarget is "obj") pythonScript += $"bpy.ops.wm.obj_export(filepath='{outputPath.Replace("\\", "/")}');";
-            else if (cleanTarget is "stl") pythonScript += $"bpy.ops.wm.stl_export(filepath='{outputPath.Replace("\\", "/")}');";
-            else if (cleanTarget is "gltf" or "glb") pythonScript += $"bpy.ops.export_scene.gltf(filepath='{outputPath.Replace("\\", "/")}');";
-            else if (cleanTarget is "fbx") pythonScript += $"bpy.ops.export_scene.fbx(filepath='{outputPath.Replace("\\", "/")}');";
-
-            await CliWrap.Cli.Wrap(blenderExe)
-                .WithArguments($"--background --python-expr \"{pythonScript}\"")
-                .WithValidation(CommandResultValidation.ZeroExitCode)
-                .ExecuteAsync(ct);
-
-            progress?.Report(100);
-            return outputPath;
+            if (!context.ExportFile(scene, output, Exporters[target])) throw new InvalidOperationException("The 3D model could not be exported.");
+            return;
         }
 
-        // Standard 3D conversion via AssimpNet
-        await Task.Run(() =>
+        // The bundled library only writes glTF 2.0 as separate files, so pack them into one .glb here.
+        var work = Directory.CreateTempSubdirectory("FileConverter_glb");
+        try
         {
-            ct.ThrowIfCancellationRequested();
-            using var context = new AssimpContext();
+            var gltf = Path.Combine(work.FullName, "model.gltf");
+            if (!context.ExportFile(scene, gltf, "gltf2")) throw new InvalidOperationException("The 3D model could not be exported.");
+            PackGlb(gltf, output);
+        }
+        finally { work.Delete(true); }
+    }
 
-            var scene = context.ImportFile(sourcePath, PostProcessSteps.Triangulate | PostProcessSteps.GenerateNormals);
-            if (scene == null)
-            {
-                throw new InvalidOperationException($"Assimp failed to parse 3D scene from '{sourcePath}'.");
-            }
+    private static void PackGlb(string gltfPath, string output)
+    {
+        var json = JsonNode.Parse(File.ReadAllText(gltfPath))!.AsObject();
+        var buffers = json["buffers"]!.AsArray();
+        if (buffers.Count != 1) throw new InvalidOperationException("Unexpected 3D buffer layout.");
 
-            progress?.Report(60);
+        var uri = buffers[0]!["uri"]!.GetValue<string>();
+        var binary = uri.StartsWith("data:")
+            ? Convert.FromBase64String(uri[(uri.IndexOf(',') + 1)..])
+            : File.ReadAllBytes(Path.Combine(Path.GetDirectoryName(gltfPath)!, Uri.UnescapeDataString(uri)));
+        buffers[0]!.AsObject().Remove("uri");
 
-            var exportFormats = context.GetSupportedExportFormats();
-            var matchedFormat = exportFormats.FirstOrDefault(f => 
-                f.FileExtension.Equals(cleanTarget, StringComparison.OrdinalIgnoreCase) ||
-                f.FormatId.Contains(cleanTarget, StringComparison.OrdinalIgnoreCase));
-
-            var formatId = matchedFormat?.FormatId ?? cleanTarget switch
-            {
-                "obj" => "obj",
-                "stl" => "stl",
-                "ply" => "ply",
-                "gltf" => "gltf2",
-                "glb" => "glb2",
-                "dae" => "collada",
-                "3ds" => "3ds",
-                _ => cleanTarget
-            };
-
-            context.ExportFile(scene, outputPath, formatId);
-        }, ct);
-
-        progress?.Report(100);
-
-        if (!File.Exists(outputPath))
+        static byte[] Pad(byte[] data, byte filler)
         {
-            throw new FileNotFoundException($"3D conversion did not generate expected file at '{outputPath}'.");
+            var padded = new byte[(data.Length + 3) / 4 * 4];
+            Array.Fill(padded, filler);
+            data.CopyTo(padded, 0);
+            return padded;
         }
 
-        return outputPath;
+        var jsonChunk = Pad(Encoding.UTF8.GetBytes(json.ToJsonString()), 0x20);
+        var binaryChunk = Pad(binary, 0);
+
+        using var stream = File.Create(output);
+        void Write(uint value)
+        {
+            Span<byte> b = stackalloc byte[4];
+            BinaryPrimitives.WriteUInt32LittleEndian(b, value);
+            stream.Write(b);
+        }
+        Write(0x46546C67); // "glTF"
+        Write(2);
+        Write((uint)(12 + 8 + jsonChunk.Length + 8 + binaryChunk.Length));
+        Write((uint)jsonChunk.Length);
+        Write(0x4E4F534A); // "JSON"
+        stream.Write(jsonChunk);
+        Write((uint)binaryChunk.Length);
+        Write(0x004E4942); // "BIN"
+        stream.Write(binaryChunk);
+    }
+
+    private async Task RunBlenderAsync(string sourcePath, string source, string output, string target, CancellationToken ct)
+    {
+        // Paths are passed as arguments, not pasted into the script, so quotes in file names are harmless.
+        var import = source switch
+        {
+            "blend" => "bpy.ops.wm.open_mainfile(filepath=src)",
+            "obj" => "bpy.ops.wm.obj_import(filepath=src)",
+            "stl" => "bpy.ops.wm.stl_import(filepath=src)",
+            "ply" => "bpy.ops.wm.ply_import(filepath=src)",
+            _ => "bpy.ops.import_scene.gltf(filepath=src)"
+        };
+        var export = target switch
+        {
+            "obj" => "bpy.ops.wm.obj_export(filepath=dst)",
+            "stl" => "bpy.ops.wm.stl_export(filepath=dst)",
+            "ply" => "bpy.ops.wm.ply_export(filepath=dst)",
+            "fbx" => "bpy.ops.export_scene.fbx(filepath=dst)",
+            "gltf" => "bpy.ops.export_scene.gltf(filepath=dst, export_format='GLTF_SEPARATE')",
+            _ => "bpy.ops.export_scene.gltf(filepath=dst, export_format='GLB')"
+        };
+        var script = $"import bpy, sys; src, dst = sys.argv[-2:]; bpy.ops.wm.read_factory_settings(use_empty=True); {import}; {export}";
+
+        await CliWrap.Cli.Wrap(_binaryLocator.GetBinaryPathOrThrow("blender"))
+            .WithArguments(a => a.Add("--background").Add("--python-exit-code").Add("1").Add("--python-expr").Add(script)
+                .Add("--").Add(Path.GetFullPath(sourcePath)).Add(Path.GetFullPath(output)))
+            .ExecuteAsync(ct);
     }
 }

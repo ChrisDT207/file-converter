@@ -1,5 +1,6 @@
 using CliWrap;
 using FileConverter.Core.Interfaces;
+using FileConverter.Core.Models;
 using Microsoft.Extensions.Logging;
 
 namespace FileConverter.Infrastructure.Converters;
@@ -11,12 +12,12 @@ public class PandocConverter : IFileConverter
 
     private static readonly HashSet<string> PandocInputSupported = new(StringComparer.OrdinalIgnoreCase)
     {
-        "md", "markdown", "rst", "org", "latex", "tex", "epub", "html", "docx", "odt", "txt"
+        "md", "rst", "org", "latex", "tex", "epub", "html", "docx", "odt", "fb2", "rtf"
     };
 
     private static readonly HashSet<string> PandocOutputSupported = new(StringComparer.OrdinalIgnoreCase)
     {
-        "md", "markdown", "rst", "org", "latex", "tex", "epub", "html", "docx", "odt", "txt", "pdf"
+        "md", "tex", "epub", "html", "docx", "odt", "rtf", "txt"
     };
 
     public PandocConverter(IBinaryLocator binaryLocator, ILogger<PandocConverter> logger)
@@ -26,7 +27,7 @@ public class PandocConverter : IFileConverter
     }
 
     public string Name => "Pandoc Universal Document Converter";
-    public int Priority => 90;
+    public int Priority => 65;
 
     public bool IsAvailable() => _binaryLocator.IsBinaryAvailable("pandoc");
 
@@ -40,7 +41,7 @@ public class PandocConverter : IFileConverter
         return PandocInputSupported.Contains(src) && PandocOutputSupported.Contains(tgt);
     }
 
-    public async Task<string> ConvertAsync(
+    public async Task<IReadOnlyList<string>> ConvertAsync(
         string sourcePath, 
         string targetExtension, 
         string outputDir, 
@@ -49,7 +50,7 @@ public class PandocConverter : IFileConverter
     {
         var pandocExe = _binaryLocator.GetBinaryPathOrThrow("pandoc");
         var cleanTarget = targetExtension.TrimStart('.').ToLowerInvariant();
-        var baseName = Path.GetFileNameWithoutExtension(sourcePath);
+        var baseName = FormatPath.GetBaseName(sourcePath);
         var outputPath = Path.Combine(outputDir, $"{baseName}.{cleanTarget}");
 
         Directory.CreateDirectory(outputDir);
@@ -57,7 +58,10 @@ public class PandocConverter : IFileConverter
 
         _logger.LogInformation("Executing Pandoc conversion: {Source} -> {Target}", sourcePath, outputPath);
 
-        var args = $"-s \"{sourcePath}\" -o \"{outputPath}\"";
+        // "plain" is named explicitly: pandoc writes Markdown when it only sees a .txt extension.
+        var format = cleanTarget switch { "txt" => "-t plain", "tex" => "-t latex", "md" => "-t gfm", "html" => "--embed-resources", _ => "" };
+        var folder = Path.GetDirectoryName(Path.GetFullPath(sourcePath))!;
+        var args = $"-s {format} --resource-path=\"{folder}\" \"{sourcePath}\" -o \"{outputPath}\"";
 
         await CliWrap.Cli.Wrap(pandocExe)
             .WithArguments(args)
@@ -71,6 +75,6 @@ public class PandocConverter : IFileConverter
             throw new FileNotFoundException($"Pandoc did not produce expected output at '{outputPath}'.");
         }
 
-        return outputPath;
+        return new[] { outputPath };
     }
 }

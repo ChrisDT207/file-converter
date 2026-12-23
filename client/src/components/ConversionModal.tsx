@@ -31,6 +31,8 @@ export const ConversionModal: React.FC<ConversionModalProps> = ({
 }) => {
   if (!isOpen) return null;
 
+  const partial = !!result?.success && result.errors.length > 0;
+
   const handleOpenFolder = () => {
     nativeBridge.openDirectory(outputDirectory);
   };
@@ -45,7 +47,7 @@ export const ConversionModal: React.FC<ConversionModalProps> = ({
         {/* Header */}
         <div className="modal-header">
           <h3 className="modal-title">
-            {isProcessing ? 'Processing Files...' : result?.success ? 'Conversion Complete!' : 'Conversion Result'}
+            {isProcessing ? 'Processing Files...' : partial ? 'Finished With Problems' : result?.success ? 'Conversion Complete!' : 'Conversion Failed'}
           </h3>
           {!isProcessing && (
             <button type="button" className="btn-close-modal" onClick={onClose}>
@@ -89,15 +91,15 @@ export const ConversionModal: React.FC<ConversionModalProps> = ({
           {/* Finished State */}
           {!isProcessing && result && (
             <div className="result-body">
-              <div className={`result-status-banner ${result.success ? 'banner-success' : 'banner-error'}`}>
-                {result.success ? (
+              <div className={`result-status-banner ${result.success && !partial ? 'banner-success' : 'banner-error'}`}>
+                {result.success && !partial ? (
                   <CheckCircle2 size={32} className="text-emerald" />
                 ) : (
                   <XCircle size={32} className="text-rose" />
                 )}
                 <div className="banner-details">
                   <div className="banner-title">
-                    {result.success ? 'Tasks Successfully Processed' : 'Conversion Completed with Errors'}
+                    {partial ? 'Some files could not be converted' : result.success ? 'All files are ready' : 'Nothing was created'}
                   </div>
                   <div className="banner-message">{result.message}</div>
                 </div>
