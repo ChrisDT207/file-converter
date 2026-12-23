@@ -1,5 +1,6 @@
 using CliWrap;
 using FileConverter.Core.Interfaces;
+using FileConverter.Core.Models;
 using Microsoft.Extensions.Logging;
 
 namespace FileConverter.Infrastructure.Converters;
@@ -55,7 +56,7 @@ public class FfmpegConverter : IFileConverter
         return false;
     }
 
-    public async Task<string> ConvertAsync(
+    public async Task<IReadOnlyList<string>> ConvertAsync(
         string sourcePath, 
         string targetExtension, 
         string outputDir, 
@@ -64,14 +65,8 @@ public class FfmpegConverter : IFileConverter
     {
         var ffmpegExe = _binaryLocator.GetBinaryPathOrThrow("ffmpeg");
         var cleanTarget = targetExtension.TrimStart('.').ToLowerInvariant();
-        var baseName = Path.GetFileNameWithoutExtension(sourcePath);
+        var baseName = FormatPath.GetBaseName(sourcePath);
         var outputPath = Path.Combine(outputDir, $"{baseName}.{cleanTarget}");
-
-        // Avoid overwriting identical source and destination
-        if (string.Equals(Path.GetFullPath(sourcePath), Path.GetFullPath(outputPath), StringComparison.OrdinalIgnoreCase))
-        {
-            outputPath = Path.Combine(outputDir, $"{baseName}_converted.{cleanTarget}");
-        }
 
         Directory.CreateDirectory(outputDir);
         progress?.Report(10);
@@ -81,10 +76,17 @@ public class FfmpegConverter : IFileConverter
 
         _logger.LogInformation("Executing FFmpeg conversion: {Exe} {Args}", ffmpegExe, arguments);
 
+        var errors = new System.Text.StringBuilder();
         var result = await CliWrap.Cli.Wrap(ffmpegExe)
-            .WithArguments(arguments)
-            .WithValidation(CommandResultValidation.ZeroExitCode)
+            .WithArguments("-nostdin -hide_banner -loglevel error " + arguments)
+            .WithStandardErrorPipe(PipeTarget.ToStringBuilder(errors))
+            .WithValidation(CommandResultValidation.None)
             .ExecuteAsync(ct);
+
+        if (result.ExitCode != 0)
+        {
+            throw new InvalidOperationException("FFmpeg could not convert this file. " + errors.ToString().Trim().Split('\n')[0]);
+        }
 
         progress?.Report(100);
 
@@ -93,54 +95,42 @@ public class FfmpegConverter : IFileConverter
             throw new FileNotFoundException($"FFmpeg did not produce output file at '{outputPath}'.");
         }
 
-        return outputPath;
+        return new[] { outputPath };
     }
+
+    // Even dimensions and 4:2:0 colour, without which many players refuse the file.
+    private const string H264 = "-c:v libx264 -crf 20 -pix_fmt yuv420p -vf \"scale=trunc(iw/2)*2:trunc(ih/2)*2\"";
 
     private static string BuildArguments(string input, string output, string srcExt, string tgtExt)
     {
         // Video to Animated GIF
         if (VideoExts.Contains(srcExt) && tgtExt == "gif")
         {
-            return $"-y -i \"{input}\" -vf \"fps=15,scale=480:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse\" -loop 0 \"{output}\"";
+            return $"-y -i \"{input}\" -vf \"fps=15,scale='min(480,iw)':-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse\" -loop 0 \"{output}\"";
         }
 
         // Video to Animated WebP
         if (VideoExts.Contains(srcExt) && tgtExt == "webp")
         {
-            return $"-y -i \"{input}\" -vcodec libwebp -filter:v fps=fps=20 -lossless 0 -compression_level 4 -q:v 70 -loop 0 \"{output}\"";
+            return $"-y -i \"{input}\" -an -vcodec libwebp -filter:v fps=20 -lossless 0 -compression_level 4 -q:v 70 -loop 0 \"{output}\"";
         }
 
-        // Video to Audio extraction
-        if (VideoExts.Contains(srcExt) && AudioExts.Contains(tgtExt))
-        {
-            var codec = tgtExt switch
-            {
-                "mp3" => "-vn -acodec libmp3lame -q:a 2",
-                "wav" => "-vn -acodec pcm_s16le",
-                "flac" => "-vn -acodec flac",
-                "aac" => "-vn -acodec aac -b:a 192k",
-                "ogg" or "oga" => "-vn -acodec libvorbis -q:a 4",
-                "opus" => "-vn -acodec libopus -b:a 128k",
-                "m4a" => "-vn -acodec aac -b:a 192k",
-                _ => "-vn"
-            };
-            return $"-y -i \"{input}\" {codec} \"{output}\"";
-        }
-
-        // Audio to Audio
-        if (AudioExts.Contains(srcExt) && AudioExts.Contains(tgtExt))
+        // Anything to audio. -vn also drops embedded cover art, which most audio containers reject.
+        if (AudioExts.Contains(tgtExt))
         {
             var codec = tgtExt switch
             {
                 "mp3" => "-acodec libmp3lame -q:a 2",
                 "wav" => "-acodec pcm_s16le",
                 "flac" => "-acodec flac",
-                "aac" => "-acodec aac -b:a 192k",
-                "ogg" or "oga" => "-acodec libvorbis -q:a 4",
+                "aac" or "m4a" => "-acodec aac -b:a 192k",
+                "ogg" or "oga" => "-acodec libvorbis -q:a 5",
                 "opus" => "-acodec libopus -b:a 128k",
+                "wma" => "-acodec wmav2 -b:a 192k",
+                "alac" => "-acodec alac -f ipod",
                 _ => string.Empty
             };
-            return $"-y -i \"{input}\" {codec} \"{output}\"".Trim();
+            return $"-y -i \"{input}\" -vn {codec} \"{output}\"";
         }
 
         // Video to Video
@@ -166,10 +156,10 @@ public class FfmpegConverter : IFileConverter
         }
         if (tgtExt is "mkv")
         {
-            return $"-y -i \"{input}\" -c:v libx264 -c:a aac \"{output}\"";
+            return $"-y -i \"{input}\" {H264} -c:a aac \"{output}\"";
         }
 
         // Standard MP4 / MOV / M4V
-        return $"-y -i \"{input}\" -c:v libx264 -c:a aac -movflags +faststart \"{output}\"";
+        return $"-y -i \"{input}\" {H264} -c:a aac -movflags +faststart \"{output}\"";
     }
 }

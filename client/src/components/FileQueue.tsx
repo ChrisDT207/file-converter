@@ -9,7 +9,12 @@ import {
   Square, 
   X,
   Database,
-  Globe
+  Globe,
+  Music,
+  Video,
+  Box,
+  Archive,
+  Presentation
 } from 'lucide-react';
 
 interface FileQueueProps {
@@ -50,6 +55,16 @@ export const FileQueue: React.FC<FileQueueProps> = ({
         return <Database className="file-cat-icon text-accent" size={20} />;
       case 'web':
         return <Globe className="file-cat-icon text-emerald" size={20} />;
+      case 'presentation':
+        return <Presentation className="file-cat-icon text-accent" size={20} />;
+      case 'audio':
+        return <Music className="file-cat-icon text-accent" size={20} />;
+      case 'video':
+        return <Video className="file-cat-icon text-accent" size={20} />;
+      case '3d':
+        return <Box className="file-cat-icon text-accent" size={20} />;
+      case 'archive':
+        return <Archive className="file-cat-icon text-accent" size={20} />;
       default:
         return <FileText className="file-cat-icon text-muted" size={20} />;
     }
@@ -63,6 +78,11 @@ export const FileQueue: React.FC<FileQueueProps> = ({
       case 'text': return 'badge-text';
       case 'data': return 'badge-data';
       case 'web': return 'badge-web';
+      case 'presentation': return 'badge-web';
+      case 'audio': return 'badge-audio';
+      case 'video': return 'badge-video';
+      case '3d': return 'badge-3d';
+      case 'archive': return 'badge-archive';
       default: return 'badge-other';
     }
   };
@@ -104,7 +124,7 @@ export const FileQueue: React.FC<FileQueueProps> = ({
       <div className="queue-list-container">
         <div className="queue-list">
           {files.map((file) => {
-            const ext = file.extension.replace('.', '').toLowerCase();
+            const ext = file.extension.replace(/^\./, '').toLowerCase();
             const targets = matrix[ext] || [];
 
             return (
@@ -133,7 +153,7 @@ export const FileQueue: React.FC<FileQueueProps> = ({
                   </div>
                   <div className="item-meta">
                     <span className={`format-badge ${getBadgeClass(file.category)}`}>
-                      {file.extension.toUpperCase().replace('.', '')}
+                      {file.extension.toUpperCase().replace(/^\./, '')}
                     </span>
                     <span className="item-size">{file.formattedSize}</span>
 

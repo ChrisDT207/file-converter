@@ -1,4 +1,4 @@
-using System.Diagnostics;
+using System.Collections.Concurrent;
 using FileConverter.Core.Interfaces;
 using Microsoft.Extensions.Logging;
 
@@ -7,7 +7,7 @@ namespace FileConverter.Infrastructure.Cli;
 public class BinaryLocator : IBinaryLocator
 {
     private readonly ILogger<BinaryLocator> _logger;
-    private readonly Dictionary<string, string?> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, string?> _cache = new(StringComparer.OrdinalIgnoreCase);
 
     public BinaryLocator(ILogger<BinaryLocator> logger)
     {
@@ -84,7 +84,7 @@ public class BinaryLocator : IBinaryLocator
 
     public Dictionary<string, bool> GetToolsStatus()
     {
-        var tools = new[] { "soffice", "pandoc", "magick", "ffmpeg", "7z", "blender", "powerpnt", "winword", "excel" };
+        var tools = new[] { "soffice", "pandoc", "msedge", "ffmpeg", "7z", "blender", "powerpnt", "winword", "excel" };
         var status = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         foreach (var tool in tools)
         {
@@ -152,6 +152,16 @@ public class BinaryLocator : IBinaryLocator
                     @"C:\Program Files\7-Zip\7z.exe",
                     @"C:\Program Files (x86)\7-Zip\7z.exe"
                 );
+
+            case "msedge":
+                return ProbePaths(
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Microsoft", "Edge", "Application", "msedge.exe"),
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Microsoft", "Edge", "Application", "msedge.exe"));
+
+            case "chrome":
+                return ProbePaths(
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Google", "Chrome", "Application", "chrome.exe"),
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Google", "Chrome", "Application", "chrome.exe"));
 
             case "blender":
                 return ProbeWildcard(@"C:\Program Files\Blender Foundation", "Blender*", "blender.exe");

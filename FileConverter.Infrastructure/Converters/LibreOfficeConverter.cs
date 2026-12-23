@@ -1,5 +1,6 @@
 using CliWrap;
 using FileConverter.Core.Interfaces;
+using FileConverter.Core.Models;
 using Microsoft.Extensions.Logging;
 
 namespace FileConverter.Infrastructure.Converters;
@@ -11,17 +12,17 @@ public class LibreOfficeConverter : IFileConverter
 
     private static readonly HashSet<string> DocumentExts = new(StringComparer.OrdinalIgnoreCase)
     {
-        "docx", "doc", "docm", "odt", "rtf", "txt", "html", "xhtml", "epub", "fb2", "wpd", "pages", "pdf"
+        "docx", "doc", "docm", "odt", "rtf", "fb2", "mobi", "wpd", "pages"
     };
 
     private static readonly HashSet<string> SpreadsheetExts = new(StringComparer.OrdinalIgnoreCase)
     {
-        "xlsx", "xls", "xlsm", "xlsb", "ods", "csv", "tsv", "numbers", "pdf", "html"
+        "xlsx", "xls", "xlsm", "xlsb", "ods", "numbers"
     };
 
     private static readonly HashSet<string> PresentationExts = new(StringComparer.OrdinalIgnoreCase)
     {
-        "pptx", "ppt", "pptm", "odp", "key", "pdf", "html", "png", "jpg"
+        "pptx", "ppt", "pptm", "odp", "key"
     };
 
     public LibreOfficeConverter(IBinaryLocator binaryLocator, ILogger<LibreOfficeConverter> logger)
@@ -42,17 +43,17 @@ public class LibreOfficeConverter : IFileConverter
 
         if (src == tgt) return false;
 
-        if (DocumentExts.Contains(src) && (tgt is "pdf" or "docx" or "odt" or "rtf" or "txt" or "html" or "epub"))
+        if (DocumentExts.Contains(src) && (tgt is "pdf" or "docx" or "doc" or "odt" or "rtf"))
         {
             return true;
         }
 
-        if (SpreadsheetExts.Contains(src) && (tgt is "pdf" or "xlsx" or "ods" or "csv" or "html"))
+        if (SpreadsheetExts.Contains(src) && (tgt is "pdf" or "xlsx" or "xls" or "ods"))
         {
             return true;
         }
 
-        if (PresentationExts.Contains(src) && (tgt is "pdf" or "pptx" or "odp" or "html" or "png" or "jpg"))
+        if (PresentationExts.Contains(src) && (tgt is "pdf" or "pptx" or "ppt" or "odp"))
         {
             return true;
         }
@@ -60,7 +61,7 @@ public class LibreOfficeConverter : IFileConverter
         return false;
     }
 
-    public async Task<string> ConvertAsync(
+    public async Task<IReadOnlyList<string>> ConvertAsync(
         string sourcePath, 
         string targetExtension, 
         string outputDir, 
@@ -69,7 +70,7 @@ public class LibreOfficeConverter : IFileConverter
     {
         var sofficeExe = _binaryLocator.GetBinaryPathOrThrow("soffice");
         var cleanTarget = targetExtension.TrimStart('.').ToLowerInvariant();
-        var baseName = Path.GetFileNameWithoutExtension(sourcePath);
+        var baseName = FormatPath.GetBaseName(sourcePath);
         var expectedOutput = Path.Combine(outputDir, $"{baseName}.{cleanTarget}");
 
         Directory.CreateDirectory(outputDir);
@@ -99,19 +100,9 @@ public class LibreOfficeConverter : IFileConverter
 
         if (!File.Exists(expectedOutput))
         {
-            // Check for case-insensitive matches in outputDir
-            var matches = Directory.GetFiles(outputDir, $"{baseName}.*")
-                .Where(f => Path.GetExtension(f).TrimStart('.').Equals(cleanTarget, StringComparison.OrdinalIgnoreCase))
-                .ToList();
-
-            if (matches.Count > 0)
-            {
-                return matches[0];
-            }
-
-            throw new FileNotFoundException($"LibreOffice finished but expected output file '{expectedOutput}' was not found.");
+            throw new InvalidOperationException("LibreOffice could not convert this file.");
         }
 
-        return expectedOutput;
+        return new[] { expectedOutput };
     }
 }

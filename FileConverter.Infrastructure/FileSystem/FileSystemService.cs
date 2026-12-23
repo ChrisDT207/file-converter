@@ -14,7 +14,7 @@ public class FileSystemService : IFileSystemService
             throw new FileNotFoundException("File not found", filePath);
         }
 
-        var ext = fileInfo.Extension.ToLowerInvariant();
+        var ext = "." + FormatPath.GetExtension(fileInfo.Name);
         return new FileItemDto
         {
             Id = Guid.NewGuid().ToString(),
@@ -97,14 +97,13 @@ public class FileSystemService : IFileSystemService
     public string GetUniqueDestinationFilePath(string outputDir, string baseName, string targetExtension)
     {
         EnsureDirectoryExists(outputDir);
-        var cleanBase = Path.GetFileNameWithoutExtension(baseName);
         var cleanExt = targetExtension.StartsWith('.') ? targetExtension : "." + targetExtension;
         
-        var destination = Path.Combine(outputDir, $"{cleanBase}{cleanExt}");
+        var destination = Path.Combine(outputDir, $"{baseName}{cleanExt}");
         int counter = 1;
         while (File.Exists(destination))
         {
-            destination = Path.Combine(outputDir, $"{cleanBase} ({counter}){cleanExt}");
+            destination = Path.Combine(outputDir, $"{baseName} ({counter}){cleanExt}");
             counter++;
         }
         return destination;
@@ -123,15 +122,19 @@ public class FileSystemService : IFileSystemService
         return $"{number:n1} {suffixes[counter]}";
     }
 
+    /// <summary>Icon group used by the queue.</summary>
     private static string CategorizeExtension(string ext)
     {
-        return ext switch
+        var clean = FormatPath.Clean(ext);
+        return ConversionRegistry.GetCategory(clean) switch
         {
-            ".pdf" => "pdf",
-            ".docx" or ".doc" or ".odt" or ".rtf" => "word",
-            ".png" or ".jpg" or ".jpeg" or ".bmp" or ".webp" or ".gif" or ".tiff" => "image",
-            ".txt" or ".csv" or ".md" or ".json" or ".log" or ".xml" => "text",
-            _ => "other"
+            _ when clean is "pdf" => "pdf",
+            _ when clean is "html" or "htm" or "xhtml" => "web",
+            _ when clean is "txt" or "md" or "log" => "text",
+            "document" => "word",
+            "raw" => "image",
+            "spreadsheet" => "data",
+            var category => category
         };
     }
 }

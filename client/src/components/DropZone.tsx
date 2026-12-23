@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { UploadCloud, FolderSearch, FileText, Image, Database, Globe } from 'lucide-react';
+import { UploadCloud, FolderSearch, FileText, Image, Database, Presentation } from 'lucide-react';
 
 interface DropZoneProps {
   onBrowseFiles: () => void;
@@ -95,7 +95,7 @@ export const DropZone: React.FC<DropZoneProps> = ({
           Drag & Drop, Browse, or Paste your files here
         </h2>
         <p className="dropzone-subtitle">
-          Universal multi-format studio: Documents, Images, Spreadsheets & Data files
+          Documents, spreadsheets, presentations, images, audio, video, 3D models and archives
         </p>
 
         <div className="dropzone-actions">
@@ -111,16 +111,16 @@ export const DropZone: React.FC<DropZoneProps> = ({
 
         <div className="supported-formats-pills">
           <span className="format-pill pdf-pill">
-            <FileText size={12} /> Documents (.pdf, .docx, .txt, .md)
+            <FileText size={12} /> Documents (.pdf, .docx, .html, .md, .epub)
           </span>
           <span className="format-pill img-pill">
-            <Image size={12} /> Images (.png, .jpg, .webp, .bmp, .gif, .ico)
+            <Image size={12} /> Images (.png, .jpg, .webp, .svg, .psd, .heic)
           </span>
           <span className="format-pill data-pill">
-            <Database size={12} /> Data (.csv, .json, .xml, .xlsx)
+            <Database size={12} /> Data (.xlsx, .csv, .json, .xml, .yaml)
           </span>
           <span className="format-pill web-pill">
-            <Globe size={12} /> Web (.html, .htm)
+            <Presentation size={12} /> Slides (.pptx, .ppt, .odp)
           </span>
         </div>
       </div>
