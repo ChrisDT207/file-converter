@@ -1,206 +1,48 @@
-using System.Reflection;
-using System.Runtime.InteropServices;
 using FileConverter.Core.Interfaces;
-using Microsoft.Extensions.Logging;
+using FileConverter.Core.Models;
+using FileConverter.Infrastructure.Office;
 
 namespace FileConverter.Infrastructure.Converters;
 
+/// <summary>
+/// Real workbooks only. Text formats (CSV, JSON...) go through <see cref="DataConverter"/>, because Excel guesses at
+/// their contents: it drops leading zeros and rewrites dates using the regional settings.
+/// </summary>
 public class ExcelConverter : IFileConverter
 {
-    private readonly IBinaryLocator _binaryLocator;
-    private readonly IFileSystemService _fileSystemService;
-    private readonly IDataConversionService? _dataService;
-    private readonly ILogger<ExcelConverter> _logger;
+    private static readonly HashSet<string> Sources = new() { "xlsx", "xls", "xlsm", "xlsb", "ods" };
 
-    private static readonly HashSet<string> SupportedSources = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly Dictionary<string, int> SaveFormats = new()
     {
-        "xlsx", "xls", "xlsm", "xlsb", "csv", "tsv", "json", "xml", "yaml", "yml"
+        ["pdf"] = 0, ["xlsx"] = 51, ["xls"] = 56, ["ods"] = 60
     };
 
-    private static readonly HashSet<string> SupportedTargets = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "pdf", "xlsx", "csv", "ods", "html", "txt"
-    };
+    private readonly ExcelApp _excel;
 
-    public ExcelConverter(
-        IBinaryLocator binaryLocator,
-        IFileSystemService fileSystemService,
-        ILogger<ExcelConverter> logger,
-        IDataConversionService? dataService = null)
-    {
-        _binaryLocator = binaryLocator;
-        _fileSystemService = fileSystemService;
-        _dataService = dataService;
-        _logger = logger;
-    }
+    public ExcelConverter(ExcelApp excel) => _excel = excel;
 
-    public string Name => "Microsoft Excel Native Engine";
+    public string Name => "Microsoft Excel";
     public int Priority => 98;
+    public bool IsAvailable() => _excel.IsInstalled;
+    public bool CanConvert(string sourceExtension, string targetExtension) =>
+        sourceExtension != targetExtension && Sources.Contains(sourceExtension) && SaveFormats.ContainsKey(targetExtension);
 
-    public bool IsAvailable()
+    public async Task<IReadOnlyList<string>> ConvertAsync(
+        string sourcePath, string targetExtension, string outputDir, IProgress<int>? progress = null, CancellationToken ct = default)
     {
-        return _binaryLocator.IsBinaryAvailable("excel");
-    }
+        var output = Path.GetFullPath(Path.Combine(outputDir, $"{FormatPath.GetBaseName(sourcePath)}.{targetExtension}"));
 
-    public bool CanConvert(string sourceExtension, string targetExtension)
-    {
-        if (!IsAvailable()) return false;
-
-        var src = sourceExtension.TrimStart('.').ToLowerInvariant();
-        var tgt = targetExtension.TrimStart('.').ToLowerInvariant();
-
-        if (src == tgt) return false;
-
-        if (src is "json" or "xml" or "yaml" or "yml")
+        await _excel.RunAsync(app =>
         {
-            return tgt == "ods";
-        }
-
-        return SupportedSources.Contains(src) && SupportedTargets.Contains(tgt);
-    }
-
-    public async Task<string> ConvertAsync(
-        string sourcePath,
-        string targetExtension,
-        string outputDir,
-        IProgress<int>? progress = null,
-        CancellationToken ct = default)
-    {
-        var cleanTarget = targetExtension.TrimStart('.').ToLowerInvariant();
-        var srcExt = Path.GetExtension(sourcePath).TrimStart('.').ToLowerInvariant();
-        var baseName = Path.GetFileNameWithoutExtension(sourcePath);
-        var expectedOutput = Path.Combine(outputDir, $"{baseName}.{cleanTarget}");
-
-        _fileSystemService.EnsureDirectoryExists(outputDir);
-        progress?.Report(15);
-
-        string fileToOpen = sourcePath;
-        string? tempDirToClean = null;
-
-        if (srcExt is "json" or "xml" or "yaml" or "yml" && _dataService != null)
-        {
-            tempDirToClean = Path.Combine(Path.GetTempPath(), "FC_ExcelTemp_" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(tempDirToClean);
-            fileToOpen = await _dataService.ConvertDataAsync(sourcePath, "xlsx", tempDirToClean, ct);
-        }
-
-        try
-        {
-            return await Task.Run(() =>
+            dynamic book = app.Workbooks.Open(Filename: Path.GetFullPath(sourcePath), UpdateLinks: 0, ReadOnly: true, Password: "?", AddToMru: false);
+            try
             {
-                ct.ThrowIfCancellationRequested();
-                var excelType = Type.GetTypeFromProgID("Excel.Application");
-                if (excelType == null)
-                {
-                    throw new InvalidOperationException("Microsoft Excel is not installed or Excel.Application COM is unavailable.");
-                }
-
-                object? excelApp = null;
-                object? workbooks = null;
-                object? wb = null;
-
-                try
-                {
-                    excelApp = Activator.CreateInstance(excelType);
-                    if (excelApp == null)
-                    {
-                        throw new InvalidOperationException("Failed to instantiate Excel.Application COM object.");
-                    }
-
-                    // Visible = false, DisplayAlerts = false
-                    excelApp.GetType().InvokeMember("Visible", BindingFlags.SetProperty, null, excelApp, new object[] { false });
-                    excelApp.GetType().InvokeMember("DisplayAlerts", BindingFlags.SetProperty, null, excelApp, new object[] { false });
-
-                    progress?.Report(35);
-                    ct.ThrowIfCancellationRequested();
-
-                    workbooks = excelApp.GetType().InvokeMember("Workbooks", BindingFlags.GetProperty, null, excelApp, null);
-                    if (workbooks == null)
-                    {
-                        throw new InvalidOperationException("Failed to get Workbooks collection from Excel.");
-                    }
-
-                    // Open(Filename, ReadOnly: true)
-                    var openArgs = new object[] { Path.GetFullPath(fileToOpen), Type.Missing, true };
-                    wb = workbooks.GetType().InvokeMember("Open", BindingFlags.InvokeMethod, null, workbooks, openArgs);
-                    if (wb == null)
-                    {
-                        throw new InvalidOperationException($"Excel failed to open '{fileToOpen}'.");
-                    }
-
-                    progress?.Report(65);
-                    ct.ThrowIfCancellationRequested();
-
-                    if (File.Exists(expectedOutput)) File.Delete(expectedOutput);
-
-                    if (cleanTarget == "pdf")
-                    {
-                        // ExportAsFixedFormat(Type: 0 (xlTypePDF), Filename: expectedOutput)
-                        var exportArgs = new object[] { 0, Path.GetFullPath(expectedOutput) };
-                        wb.GetType().InvokeMember("ExportAsFixedFormat", BindingFlags.InvokeMethod, null, wb, exportArgs);
-                    }
-                    else
-                    {
-                        // xlOpenXMLWorkbook = 51, xlCSV = 6, xlOpenDocumentSpreadsheet = 60, xlHtml = 44, xlCurrentPlatformText = -4158
-                        int fileFormat = cleanTarget switch
-                        {
-                            "xlsx" => 51,
-                            "csv" => 6,
-                            "ods" => 60,
-                            "html" => 44,
-                            "txt" => -4158,
-                            _ => 51
-                        };
-
-                        var saveArgs = new object[] { Path.GetFullPath(expectedOutput), fileFormat };
-                        wb.GetType().InvokeMember("SaveAs", BindingFlags.InvokeMethod, null, wb, saveArgs);
-                    }
-
-                    progress?.Report(95);
-
-                    if (!File.Exists(expectedOutput))
-                    {
-                        throw new FileNotFoundException($"Expected Excel output file was not created: '{expectedOutput}'", expectedOutput);
-                    }
-
-                    return expectedOutput;
-                }
-                finally
-                {
-                    if (wb != null)
-                    {
-                        try
-                        {
-                            // Close(SaveChanges: false)
-                            wb.GetType().InvokeMember("Close", BindingFlags.InvokeMethod, null, wb, new object[] { false });
-                        }
-                        catch { }
-                        Marshal.ReleaseComObject(wb);
-                    }
-
-                    if (workbooks != null)
-                    {
-                        Marshal.ReleaseComObject(workbooks);
-                    }
-
-                    if (excelApp != null)
-                    {
-                        try
-                        {
-                            excelApp.GetType().InvokeMember("Quit", BindingFlags.InvokeMethod, null, excelApp, null);
-                        }
-                        catch { }
-                        Marshal.ReleaseComObject(excelApp);
-                    }
-                }
-            }, ct);
-        }
-        finally
-        {
-            if (tempDirToClean != null && Directory.Exists(tempDirToClean))
-            {
-                try { Directory.Delete(tempDirToClean, true); } catch { }
+                if (targetExtension == "pdf") book.ExportAsFixedFormat(0, output);
+                else book.SaveAs(output, SaveFormats[targetExtension]);
             }
-        }
+            finally { book.Close(false); }
+        }, ct);
+
+        return new[] { output };
     }
 }

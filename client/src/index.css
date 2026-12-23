@@ -1606,3 +1606,8 @@ body {
 .dark .badge-archive { background: rgba(22, 163, 74, 0.15); color: #4ADE80; }
 .dark .badge-3d { background: rgba(8, 145, 178, 0.15); color: #38BDF8; }
 
+/* Native scrollbars and drop-down lists follow the theme */
+:root { color-scheme: light; }
+:root.dark { color-scheme: dark; }
+.dark .data-pill, .dark .target-badge-data, .dark .badge-data { background: rgba(5, 150, 105, 0.15); color: #34D399; }
+.dark .web-pill, .dark .badge-web { background: rgba(217, 119, 6, 0.15); color: #FBBF24; }

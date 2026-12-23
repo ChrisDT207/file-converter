@@ -63,27 +63,21 @@ public class DocumentSplitService : IDocumentSplitService
             var outputFiles = new List<string>();
 
             using var inputDoc = PdfReader.Open(pdfPath, PdfDocumentOpenMode.Import);
-            int totalPages = inputDoc.PageCount;
-
-            var segments = ParseRangeExpression(rangeExpression, totalPages);
-            if (segments.Count == 0)
-            {
-                throw new ArgumentException("No valid page ranges could be resolved from expression: " + rangeExpression);
-            }
+            var ranges = ParseRangeExpression(rangeExpression, inputDoc.PageCount);
 
             int partIndex = 1;
-            foreach (var segment in segments)
+            foreach (var range in ranges)
             {
                 ct.ThrowIfCancellationRequested();
                 using var partDoc = new PdfDocument();
-                foreach (var pageNum in segment.PageNumbers)
+                for (int page = range.Start; page <= range.End; page++)
                 {
-                    partDoc.AddPage(inputDoc.Pages[pageNum - 1]);
+                    partDoc.AddPage(inputDoc.Pages[page - 1]);
                 }
 
-                var label = segment.IsRange 
-                    ? $"{baseName}_part{partIndex}_pages_{segment.Start}-{segment.End}" 
-                    : $"{baseName}_part{partIndex}_page_{segment.Start}";
+                var label = range.End > range.Start
+                    ? $"{baseName}_part{partIndex}_pages_{range.Start}-{range.End}"
+                    : $"{baseName}_part{partIndex}_page_{range.Start}";
 
                 var dest = _fileSystemService.GetUniqueDestinationFilePath(outputDir, label, ".pdf");
                 partDoc.Save(dest);
@@ -95,60 +89,34 @@ public class DocumentSplitService : IDocumentSplitService
         }, ct);
     }
 
-    private class RangeSegment
-    {
-        public bool IsRange { get; set; }
-        public int Start { get; set; }
-        public int End { get; set; }
-        public List<int> PageNumbers { get; set; } = new();
-    }
+    private sealed record PageRange(int Start, int End);
 
-    private static List<RangeSegment> ParseRangeExpression(string expression, int maxPage)
+    private static List<PageRange> ParseRangeExpression(string expression, int pageCount)
     {
-        var result = new List<RangeSegment>();
-        if (string.IsNullOrWhiteSpace(expression)) return result;
-
-        var tokens = expression.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries);
-        foreach (var rawToken in tokens)
+        var ranges = new List<PageRange>();
+        foreach (var token in expression.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
-            var token = rawToken.Trim();
-            if (token.Contains('-'))
+            var parts = token.Split(new[] { '-', '\u2013' }, StringSplitOptions.TrimEntries);
+            var start = 0;
+            var end = 0;
+            var valid = parts.Length switch
             {
-                var parts = token.Split('-');
-                if (parts.Length == 2 &&
-                    int.TryParse(parts[0].Trim(), out int start) &&
-                    int.TryParse(parts[1].Trim(), out int end))
-                {
-                    start = Math.Max(1, Math.Min(start, maxPage));
-                    end = Math.Max(1, Math.Min(end, maxPage));
-                    if (start > end) (start, end) = (end, start);
+                1 => int.TryParse(parts[0], out start) && (end = start) > 0,
+                // "5-" means from page 5 to the end.
+                2 => int.TryParse(parts[0], out start) && (parts[1].Length == 0 ? (end = pageCount) > 0 : int.TryParse(parts[1], out end)),
+                _ => false
+            };
+            if (!valid) throw new ArgumentException($"\"{token}\" is not a page range. Use something like 1-3, 5, 7-10.");
 
-                    var pages = new List<int>();
-                    for (int p = start; p <= end; p++) pages.Add(p);
-
-                    result.Add(new RangeSegment
-                    {
-                        IsRange = true,
-                        Start = start,
-                        End = end,
-                        PageNumbers = pages
-                    });
-                }
-            }
-            else if (int.TryParse(token, out int singlePage))
+            if (start > end) (start, end) = (end, start);
+            if (start < 1 || end > pageCount)
             {
-                if (singlePage >= 1 && singlePage <= maxPage)
-                {
-                    result.Add(new RangeSegment
-                    {
-                        IsRange = false,
-                        Start = singlePage,
-                        End = singlePage,
-                        PageNumbers = new List<int> { singlePage }
-                    });
-                }
+                throw new ArgumentException($"\"{token}\" is outside this document, which has {pageCount} page(s).");
             }
+            ranges.Add(new PageRange(start, end));
         }
-        return result;
+
+        if (ranges.Count == 0) throw new ArgumentException("Enter at least one page or page range, for example 1-3, 5.");
+        return ranges;
     }
 }

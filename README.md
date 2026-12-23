@@ -42,55 +42,47 @@ file-converter/
 │   └── package.json
 │
 ├── FileConverter.Core/                  # [LAYER 2: BUSINESS LOGIC LAYER]
-│   ├── Enums/
-│   │   └── FileActionType.cs            # ConvertToPdf, PdfToWord, PdfToText, MergeDocuments, SplitDocument
 │   ├── Models/
-│   │   ├── FileItemDto.cs               # File Metadata, Format Categorization, Formatted Size
-│   │   ├── ConversionRequestDto.cs      # Job Definition, Source Files, Output Config, Range Syntax
-│   │   ├── ConversionResultDto.cs       # Output Paths, Time Elapsed, Success/Fail Counters
-│   │   ├── ProgressReportDto.cs         # Percent, Current File, Stage Status Description
-│   │   └── IpcMessage.cs                # Generic IPC Protocol Payloads
+│   │   ├── ConversionRegistry.cs        # Known formats and which targets make sense for each
+│   │   ├── FormatPath.cs                # File extensions, including compound ones such as .tar.gz
+│   │   └── *Dto.cs, IpcMessage.cs       # Requests, results, progress and IPC payloads
 │   ├── Interfaces/
-│   │   ├── IPdfConversionService.cs     # Images/Word/Text -> PDF contract
-│   │   ├── IPdfExtractionService.cs     # PDF -> Word/Text/Images contract
-│   │   ├── IDocumentMergeService.cs     # Multi-document consolidation contract
-│   │   ├── IDocumentSplitService.cs     # Document splitting contract
-│   │   ├── IFileSystemService.cs        # OS storage, path validation, explorer contract
-│   │   ├── INativeDialogService.cs      # Windows native dialogs contract
-│   │   └── IConversionOrchestrator.cs   # Central processing coordinator contract
+│   │   └── IFileConverter.cs, ...       # One contract for every conversion engine
 │   └── Services/
-│       └── ConversionOrchestrator.cs    # Multi-format coordinator, batch processor, progress reporter
+│       ├── ConversionOrchestrator.cs    # Picks a route, runs it, checks the result, publishes the files
+│       └── OutputValidator.cs           # Rejects files that are not really in the requested format
 │
 └── FileConverter.Infrastructure/        # [LAYER 3: DATA & INFRASTRUCTURE LAYER]
+    ├── Converters/                      # The conversion engines (see below)
+    ├── Documents/                       # Readers and writers for documents, tables, e-books and slides
+    ├── Office/                          # Shared, hidden Word, Excel and PowerPoint sessions
+    ├── Cli/                             # Finds and runs external tools
     ├── FileSystem/
-    │   └── FileSystemService.cs         # Windows FileSystem, Path Resolution, Explorer Execution
-    └── Services/
-        ├── PdfConversionService.cs      # ImageSharp/System.Drawing & OpenXml & PdfSharpCore -> PDF
-        ├── PdfExtractionService.cs      # PdfPig & OpenXml WordprocessingDocument Generator
-        ├── DocumentMergeService.cs      # PdfSharpCore Document Assembler & Page Importer
-        └── DocumentSplitService.cs      # PdfSharpCore Page Range Parser & Document Slicer
+    └── Services/                        # PDF merge and split
 ```
 
 ---
 
-## 2. Universal File Cross-Conversion Matrix
+## 2. Conversions
 
-FileFlow now supports full multi-directional conversion across **Documents, Images, Data & Spreadsheets, and Web Formats**:
+The app only offers a conversion when something on the computer can do it, so the list adapts to what is installed.
+Every result is checked before it is saved, and existing files are never overwritten.
 
-| Source Category | Source Format | Available Target Conversions | Underlying Engine |
-| :--- | :--- | :--- | :--- |
-| **PDF** | `.pdf` | `DOCX`, `TXT`, `MD`, `HTML`, `PNG`, `JPG`, `BMP`, Split, Merge | `PdfPig` text parsing + OpenXML + `PdfSharpCore` |
-| **Word** | `.docx`, `.doc` | `PDF`, `TXT`, `MD`, `HTML` | OpenXML `WordprocessingDocument` + `PdfSharpCore` |
-| **Markdown** | `.md` | `HTML`, `PDF`, `DOCX`, `TXT` | `Markdig` + OpenXML + `PdfSharpCore` |
-| **Plain Text** | `.txt`, `.log` | `PDF`, `DOCX`, `HTML`, `MD` | `PdfSharpCore` paginator + OpenXML |
-| **Web** | `.html`, `.htm` | `PDF`, `DOCX`, `TXT`, `MD` | Regex HTML parser + OpenXML + `PdfSharpCore` |
-| **Images** | `.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.gif`, `.tiff`, `.ico` | `PNG`, `JPG`, `WEBP`, `BMP`, `GIF`, `TIFF`, `ICO`, `PDF` | `System.Drawing.Common` encoders + ICO header synthesizer |
-| **CSV** | `.csv` | `JSON`, `XLSX`, `XML`, `HTML`, `PDF`, `TXT` | OpenXML `SpreadsheetDocument` + `System.Text.Json` + `PdfSharpCore` |
-| **JSON** | `.json` | `CSV`, `XLSX`, `XML`, `HTML`, `PDF`, `TXT` | JSON object tree flattener + OpenXML |
-| **XML** | `.xml` | `JSON`, `CSV`, `HTML`, `TXT` | `XDocument` parser & recursive XML-to-JSON mapper |
-| **Excel** | `.xlsx`, `.xls` | `CSV`, `JSON`, `HTML`, `PDF`, `TXT` | OpenXML `SpreadsheetDocument` row/cell extractor |
-| **Multi-File** | Any mixed files | Single unified `.pdf` | Pre-conversion pipeline + `PdfSharpCore` page assembler |
-| **Split Tool** | `.pdf` | Multi-page `.pdf`s or ranges (`1-3, 5, 8-10`) | `PdfSharpCore` range slicer |
+| Source | Targets | Engine |
+| :--- | :--- | :--- |
+| **Documents**: `docx` `doc` `docm` `odt` `rtf` `txt` `log` `md` `html` `epub` `fb2` `tex` | `pdf` `docx` `doc` `odt` `rtf` `txt` `md` `html` `epub` `tex`, page images, tables to `xlsx`/`csv` | Microsoft Word when installed, otherwise built in; Edge prints web content to PDF |
+| **PDF** | The same, plus `pptx` (one picture per slide). Scanned pages are read with text recognition | Microsoft Word, PdfPig, Windows PDF renderer and OCR |
+| **Spreadsheets and data**: `xlsx` `xls` `xlsm` `xlsb` `ods` `csv` `tsv` `json` `jsonl` `xml` `yaml` | `xlsx` `xls` `ods` `csv` `tsv` `json` `xml` `yaml` `html` `md` `txt` `pdf` | Built in (ExcelDataReader, ClosedXML); Microsoft Excel for `xls`, `ods` and PDF |
+| **Presentations**: `pptx` `ppt` `pptm` `odp` | `pdf` `pptx` `ppt` `odp` `png` `jpg` `html` `docx` `txt` `md` | Microsoft PowerPoint; text-only formats are built in |
+| **Images**: `png` `jpg` `webp` `avif` `heic` `gif` `tiff` `bmp` `ico` `svg` `psd` camera RAW and more | `png` `jpg` `webp` `avif` `gif` `tiff` `bmp` `ico` `svg` `psd` `tga` `dds` `jp2` `pdf`, `txt` (text recognition), `gif` to `mp4` | Magick.NET |
+| **Audio and video** | `mp3` `wav` `flac` `m4a` `aac` `wma` `mp4` `wmv` `gif` `webp` | Windows media; [FFmpeg](https://ffmpeg.org) adds `ogg` `opus` `mkv` `webm` `mov` `avi` and more |
+| **3D models**: `obj` `stl` `gltf` `glb` `ply` `dae` `3ds` `3mf` `fbx` | `obj` `stl` `gltf` `glb` `ply` `dae` `3ds` `3mf` | Assimp; Blender for `blend` and `fbx` output |
+| **Archives**: `zip` `7z` `rar` `tar` `tar.gz` `tar.bz2` `tar.xz` `iso` | `zip` `7z` `tar` `tar.gz` `tar.bz2` `tar.xz` | Built in, 7-Zip and Windows tar |
+| **Merge** any mix of files | One `pdf` | PdfSharpCore |
+| **Split** a `pdf` | Single pages or ranges such as `1-3, 5, 8-` | PdfSharpCore |
+
+LibreOffice and Pandoc are used when installed, which covers computers without Microsoft Office.
+Tools can be on `PATH`, in their usual install folder, or in a `tools` folder next to the app.
 
 ---
 
@@ -116,7 +108,7 @@ FileFlow now supports full multi-directional conversion across **Documents, Imag
 ## 4. Building the Standalone Executable (.exe)
 
 ### Option A: 1-Click Build Script
-Double-click `build.bat` in the root folder. It compiles the React TypeScript client, builds the .NET solution, and outputs the desktop application to `./dist/FileConverter.Desktop.exe`.
+Double-click `build.bat` in the root folder. It compiles the React TypeScript client, builds the .NET solution, and outputs the desktop application to `./ReleaseBuild/FileConverter.Desktop.exe`, with a copy in the root folder.
 
 ### Option B: Manual CLI Build
 ```bash

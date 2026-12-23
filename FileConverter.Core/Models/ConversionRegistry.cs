@@ -1,4 +1,3 @@
-using FileConverter.Core.Interfaces;
 
 namespace FileConverter.Core.Models;
 
@@ -50,6 +49,7 @@ public static class ConversionRegistry
         ["csv"]   = new() { Extension = "csv", Label = "CSV Spreadsheet (.csv)", Category = "spreadsheet", MimeType = "text/csv", Description = "Comma-Separated Values" },
         ["tsv"]   = new() { Extension = "tsv", Label = "TSV Spreadsheet (.tsv)", Category = "spreadsheet", MimeType = "text/tab-separated-values", Description = "Tab-Separated Values" },
         ["json"]  = new() { Extension = "json", Label = "JSON Data (.json)", Category = "spreadsheet", MimeType = "application/json", Description = "JavaScript Object Notation" },
+        ["jsonl"] = new() { Extension = "jsonl", Label = "JSON Lines (.jsonl)", Category = "spreadsheet", MimeType = "application/x-ndjson", Description = "One JSON record per line" },
         ["xml"]   = new() { Extension = "xml", Label = "XML Data (.xml)", Category = "spreadsheet", MimeType = "application/xml", Description = "eXtensible Markup Language" },
         ["yaml"]  = new() { Extension = "yaml", Label = "YAML Data (.yaml)", Category = "spreadsheet", MimeType = "application/x-yaml", Description = "YAML Ain't Markup Language" },
         ["yml"]   = new() { Extension = "yml", Label = "YAML Data (.yml)", Category = "spreadsheet", MimeType = "application/x-yaml", Description = "YAML Data Format" },
@@ -137,6 +137,7 @@ public static class ConversionRegistry
         ["stl"]   = new() { Extension = "stl", Label = "Stereolithography (.stl)", Category = "3d", MimeType = "model/stl", Description = "3D Printable Geometry" },
         ["gltf"]  = new() { Extension = "gltf", Label = "glTF 2.0 (.gltf)", Category = "3d", MimeType = "model/gltf+json", Description = "GL Transmission Format JSON" },
         ["glb"]   = new() { Extension = "glb", Label = "Binary glTF (.glb)", Category = "3d", MimeType = "model/gltf-binary", Description = "Binary GL Transmission Format" },
+        ["3mf"]   = new() { Extension = "3mf", Label = "3D Manufacturing (.3mf)", Category = "3d", MimeType = "model/3mf", Description = "3D Printing Format" },
         ["ply"]   = new() { Extension = "ply", Label = "Polygon File (.ply)", Category = "3d", MimeType = "model/ply", Description = "Stanford Polygon File Format" },
         ["fbx"]   = new() { Extension = "fbx", Label = "Autodesk FBX (.fbx)", Category = "3d", MimeType = "application/octet-stream", Description = "Filmbox 3D Asset Format" },
         ["dae"]   = new() { Extension = "dae", Label = "Collada 3D (.dae)", Category = "3d", MimeType = "model/vnd.collada+xml", Description = "COLLADA Digital Asset Exchange" },
@@ -150,7 +151,8 @@ public static class ConversionRegistry
         ["tar.gz"]= new() { Extension = "tar.gz", Label = "GZipped Tar (.tar.gz)", Category = "archive", MimeType = "application/gzip", Description = "Compressed Tarball" },
         ["tgz"]   = new() { Extension = "tgz", Label = "Tarball (.tgz)", Category = "archive", MimeType = "application/gzip", Description = "GZipped Tarball" },
         ["tar.bz2"]=new() { Extension = "tar.bz2", Label = "BZip2 Tar (.tar.bz2)", Category = "archive", MimeType = "application/x-bzip2", Description = "BZip2 Compressed Tar" },
-        ["xz"]    = new() { Extension = "xz", Label = "XZ Archive (.xz)", Category = "archive", MimeType = "application/x-xz", Description = "XZ Compressed File" },
+        ["tar.xz"]= new() { Extension = "tar.xz", Label = "XZ Tar (.tar.xz)", Category = "archive", MimeType = "application/x-xz", Description = "XZ Compressed Tar" },
+        ["xz"]    = new() { Extension = "xz", Label = "XZ File (.xz)", Category = "archive", MimeType = "application/x-xz", ReadOnly = true, Description = "XZ Compressed File" },
         ["wim"]   = new() { Extension = "wim", Label = "Windows Image (.wim)", Category = "archive", MimeType = "application/x-ms-wim", Description = "Windows Imaging Format" },
         ["rar"]   = new() { Extension = "rar", Label = "RAR Archive (.rar)", Category = "archive", MimeType = "application/vnd.rar", ReadOnly = true, Description = "WinRAR Archive (Extract Only)" },
         ["iso"]   = new() { Extension = "iso", Label = "Disc Image (.iso)", Category = "archive", MimeType = "application/x-iso9660-image", ReadOnly = true, Description = "Optical Disc Image (Extract Only)" },
@@ -158,202 +160,102 @@ public static class ConversionRegistry
         ["gz"]    = new() { Extension = "gz", Label = "GZip File (.gz)", Category = "archive", MimeType = "application/gzip", ReadOnly = true, Description = "GNU Zip Compressed Stream" }
     };
 
-    public static string GetCategory(string ext)
+    private static readonly string[] ImageSet = { "png", "jpg" };
+
+    public static string GetCategory(string ext) =>
+        Formats.TryGetValue(FormatPath.Clean(ext), out var def) ? def.Category : "other";
+
+    /// <summary>Targets worth offering for a source format, reduced to those <paramref name="canConvert"/> accepts.</summary>
+    public static List<TargetOptionDto> GetTargets(string ext, Func<string, string, bool> canConvert)
     {
-        var clean = ext.TrimStart('.').ToLowerInvariant();
-        return Formats.TryGetValue(clean, out var def) ? def.Category : "document";
+        var source = FormatPath.Clean(ext);
+        return GetCandidates(source)
+            .Where(target => !IsSameFormat(source, target) && canConvert(source, target))
+            .Select(target => Formats[target])
+            .Select(def => new TargetOptionDto
+            {
+                Extension = def.Extension,
+                Label = def.Label,
+                Category = def.Category,
+                Description = def.Description
+            })
+            .ToList();
     }
 
-    public static string GetMimeType(string ext)
+    private static IEnumerable<string> GetCandidates(string source)
     {
-        var clean = ext.TrimStart('.').ToLowerInvariant();
-        return Formats.TryGetValue(clean, out var def) ? def.MimeType : "application/octet-stream";
-    }
+        var documentTargets = new[] { "pdf", "docx", "txt", "html", "md", "rtf", "odt", "doc", "epub", "tex" };
 
-    public static List<TargetOptionDto> GetAvailableTargetsForExtension(string ext, IBinaryLocator? locator = null)
-    {
-        var clean = ext.TrimStart('.').ToLowerInvariant();
-        var category = GetCategory(clean);
-        var results = new List<TargetOptionDto>();
-
-        bool hasFfmpeg = locator?.IsBinaryAvailable("ffmpeg") ?? true;
-        bool hasPowerPoint = locator?.IsBinaryAvailable("powerpnt") ?? true;
-        bool hasWord = locator?.IsBinaryAvailable("winword") ?? true;
-        bool hasExcel = locator?.IsBinaryAvailable("excel") ?? true;
-        bool hasLibreOffice = locator?.IsBinaryAvailable("soffice") ?? true;
-        bool hasPandoc = locator?.IsBinaryAvailable("pandoc") ?? true;
-        bool has7z = locator?.IsBinaryAvailable("7z") ?? true;
-        bool hasBlender = locator?.IsBinaryAvailable("blender") ?? true;
-
-        bool hasDocSuite = hasWord || hasLibreOffice;
-        bool hasSheetSuite = hasExcel || hasLibreOffice;
-        bool hasSlideSuite = hasPowerPoint || hasLibreOffice;
-
-        switch (category)
+        switch (GetCategory(source))
         {
             case "document":
-            {
-                if (clean is "pages" or "wpd" or "mobi" or "azw3" or "fb2")
+                var targets = documentTargets.AsEnumerable();
+                if (source is not ("txt" or "log"))
                 {
-                    if (!hasLibreOffice && !hasPandoc) return results;
+                    targets = targets.Concat(ImageSet);
+                    // These pull the tables out of a document.
+                    if (source is not ("epub" or "fb2" or "mobi" or "azw3" or "tex" or "latex")) targets = targets.Concat(new[] { "xlsx", "csv" });
                 }
-                else if (clean is "odt")
-                {
-                    if (!hasDocSuite && !hasPandoc) return results;
-                }
-                else if (clean is "rtf")
-                {
-                    if (!hasDocSuite && !hasPandoc) return results;
-                }
-                else if (clean is "epub" or "latex" or "tex" or "rst" or "org")
-                {
-                    if (!hasPandoc) return results;
-                }
-
-                var targets = new List<string> { "pdf", "docx", "txt", "html", "md", "rtf" };
-                if (hasDocSuite || hasPandoc)
-                {
-                    targets.Add("odt");
-                }
-                if (hasPandoc)
-                {
-                    targets.Add("epub");
-                    targets.Add("latex");
-                }
-                if (clean == "pdf")
-                {
-                    targets.Add("png");
-                    targets.Add("jpg");
-                }
-                AddTargets(results, clean, targets);
-                break;
-            }
+                return source == "pdf" ? targets.Append("pptx") : targets;
 
             case "spreadsheet":
-            {
-                if (clean is "ods")
-                {
-                    if (!hasSheetSuite) return results;
-                }
-                else if (clean is "numbers")
-                {
-                    if (!hasLibreOffice) return results;
-                }
-
-                var targets = new List<string> { "csv", "xlsx", "json", "xml", "tsv", "yaml", "html", "pdf", "txt" };
-                if (hasSheetSuite)
-                {
-                    targets.Add("ods");
-                }
-                AddTargets(results, clean, targets);
-                break;
-            }
+                return new[] { "xlsx", "csv", "json", "xml", "yaml", "tsv", "html", "pdf", "txt", "md", "ods", "xls" };
 
             case "presentation":
-            {
-                if (clean == "pptx")
-                {
-                    var targets = new List<string> { "pdf", "txt", "md", "html", "png", "jpg" };
-                    if (hasSlideSuite)
-                    {
-                        targets.Add("odp");
-                    }
-                    AddTargets(results, clean, targets);
-                }
-                else
-                {
-                    if (!hasSlideSuite) return results;
-                    AddTargets(results, clean, new[] { "pdf", "pptx", "odp", "png", "jpg", "txt", "html", "md" });
-                }
-                break;
-            }
+                return new[] { "pdf", "pptx", "png", "jpg", "html", "docx", "txt", "md", "odp", "ppt" };
 
             case "image":
-            {
-                AddTargets(results, clean, new[] { "png", "jpg", "webp", "avif", "gif", "tiff", "bmp", "ico", "svg", "pdf", "tga", "dds", "jp2" });
-                break;
-            }
+                var images = new[] { "png", "jpg", "webp", "avif", "gif", "tiff", "bmp", "ico", "svg", "pdf", "psd", "tga", "dds", "jp2", "txt" };
+                return source == "gif" ? images.Append("mp4") : images;
 
             case "raw":
-            {
-                AddTargets(results, clean, new[] { "jpg", "png", "webp", "tiff", "bmp", "avif", "pdf" });
-                break;
-            }
+                return new[] { "jpg", "png", "webp", "tiff", "bmp", "avif", "pdf" };
 
             case "audio":
-            {
-                if (!hasFfmpeg) return results;
-                AddTargets(results, clean, new[] { "mp3", "wav", "flac", "aac", "ogg", "m4a", "opus", "wma", "alac", "aiff" });
-                break;
-            }
+                return new[] { "mp3", "wav", "flac", "m4a", "aac", "ogg", "opus", "wma", "alac", "aiff" };
 
             case "video":
-            {
-                if (!hasFfmpeg) return results;
-                AddTargets(results, clean, new[] { "mp4", "mkv", "webm", "avi", "mov", "wmv", "mp3", "wav", "aac", "flac", "gif", "webp" });
-                break;
-            }
+                return new[] { "mp4", "mkv", "webm", "avi", "mov", "wmv", "gif", "webp", "mp3", "wav", "m4a", "aac", "flac" };
 
             case "3d":
-            {
-                var targets = new List<string> { "obj", "stl", "gltf", "glb", "ply", "dae", "3ds" };
-                if (hasBlender)
-                {
-                    targets.Add("fbx");
-                }
-                AddTargets(results, clean, targets);
-                break;
-            }
+                return new[] { "obj", "stl", "gltf", "glb", "ply", "dae", "3ds", "3mf", "fbx" };
 
             case "archive":
-            {
-                var targets = new List<string> { "zip", "tar", "tar.gz" };
-                if (has7z)
-                {
-                    targets.Add("7z");
-                    targets.Add("xz");
-                }
-                AddTargets(results, clean, targets);
-                break;
-            }
+                return new[] { "zip", "7z", "tar", "tar.gz", "tar.bz2", "tar.xz" };
 
             default:
-                AddTargets(results, clean, new[] { "pdf", "txt" });
-                break;
+                return Array.Empty<string>();
         }
-
-        return results;
     }
 
-    private static void AddTargets(List<TargetOptionDto> list, string currentExt, IEnumerable<string> candidateExts)
+    /// <summary>Formats that can sit between a source and a target when no converter handles the pair directly.</summary>
+    public static IEnumerable<string> GetIntermediates(string source, string target)
     {
-        foreach (var candidate in candidateExts)
-        {
-            if (candidate.Equals(currentExt, StringComparison.OrdinalIgnoreCase)) continue;
-            if (currentExt is "jpeg" && candidate is "jpg") continue;
-            if (currentExt is "jpg" && candidate is "jpeg") continue;
-            if (currentExt is "yml" && candidate is "yaml") continue;
+        var category = GetCategory(source);
+        if (category is not ("document" or "spreadsheet" or "presentation")) return Array.Empty<string>();
 
-            if (Formats.TryGetValue(candidate, out var def))
-            {
-                list.Add(new TargetOptionDto
-                {
-                    Extension = def.Extension,
-                    Label = def.Label,
-                    Category = def.Category,
-                    Description = def.Description
-                });
-            }
-        }
+        // Page images and slides are made from the laid-out pages, never from re-flowed text.
+        if (target is "png" or "jpg" || (target == "pptx" && category == "document")) return new[] { "pdf" };
+
+        return category switch
+        {
+            "document" => new[] { "docx", "html" },
+            "spreadsheet" => new[] { "xlsx" },
+            _ => new[] { "pptx" }
+        };
     }
 
-    public static Dictionary<string, List<TargetOptionDto>> GetAllMatrix(IBinaryLocator? locator = null)
+    private static bool IsSameFormat(string a, string b) => Canonical(a) == Canonical(b);
+
+    private static string Canonical(string ext) => ext switch
     {
-        var dict = new Dictionary<string, List<TargetOptionDto>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var key in Formats.Keys)
-        {
-            dict[key] = GetAvailableTargetsForExtension(key, locator);
-        }
-        return dict;
-    }
+        "jpeg" => "jpg",
+        "tif" => "tiff",
+        "yml" => "yaml",
+        "htm" => "html",
+        "latex" => "tex",
+        "tgz" => "tar.gz",
+        "j2k" => "jp2",
+        _ => ext
+    };
 }

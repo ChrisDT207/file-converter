@@ -5,7 +5,9 @@ using FileConverter.Desktop.Bridge;
 using FileConverter.Desktop.Services;
 using FileConverter.Infrastructure.Cli;
 using FileConverter.Infrastructure.Converters;
+using FileConverter.Infrastructure.Documents;
 using FileConverter.Infrastructure.FileSystem;
+using FileConverter.Infrastructure.Office;
 using FileConverter.Infrastructure.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -52,14 +54,14 @@ public partial class App : Application
 
         // Infrastructure Layer - Base Services
         services.AddSingleton<IFileSystemService, FileSystemService>();
-        services.AddTransient<IPdfConversionService, PdfConversionService>();
-        services.AddTransient<IPdfExtractionService, PdfExtractionService>();
         services.AddTransient<IDocumentMergeService, DocumentMergeService>();
         services.AddTransient<IDocumentSplitService, DocumentSplitService>();
-        services.AddTransient<IImageConversionService, ImageConversionService>();
-        services.AddTransient<IDataConversionService, DataConversionService>();
-        services.AddTransient<IDocumentConversionService, DocumentConversionService>();
-        services.AddTransient<IPresentationConversionService, PresentationConversionService>();
+        services.AddSingleton<BrowserPdfRenderer>();
+
+        // Hidden Office instances, shared by all conversions and closed when idle or on exit
+        services.AddSingleton<WordApp>();
+        services.AddSingleton<ExcelApp>();
+        services.AddSingleton<PowerPointApp>();
 
         // Extensible IFileConverter Engine Adapters
         services.AddTransient<IFileConverter, PowerPointConverter>();
@@ -69,9 +71,15 @@ public partial class App : Application
         services.AddTransient<IFileConverter, LibreOfficeConverter>();
         services.AddTransient<IFileConverter, PandocConverter>();
         services.AddTransient<IFileConverter, ImageMagickConverter>();
-        services.AddTransient<IFileConverter, SharpCompressArchiveConverter>();
+        services.AddTransient<IFileConverter, ArchiveConverter>();
         services.AddTransient<IFileConverter, AssimpModelConverter>();
-        services.AddTransient<IFileConverter, ManagedFallbackConverter>();
+        services.AddTransient<IFileConverter, WindowsMediaConverter>();
+        services.AddTransient<IFileConverter, DocumentConverter>();
+        services.AddTransient<IFileConverter, DataConverter>();
+        services.AddTransient<IFileConverter, PdfConverter>();
+        services.AddTransient<IFileConverter, PresentationTextConverter>();
+        services.AddTransient<IFileConverter, PresentationFallbackConverter>();
+        services.AddTransient<IFileConverter, PdfTextConverter>();
 
         // Core Business Logic Layer
         services.AddTransient<IConversionOrchestrator, ConversionOrchestrator>();
