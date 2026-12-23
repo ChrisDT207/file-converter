@@ -5,6 +5,7 @@ declare global {
     chrome?: {
       webview?: {
         postMessage: (message: string) => void;
+        postMessageWithAdditionalObjects?: (message: string, objects: ArrayLike<unknown>) => void;
         addEventListener: (event: string, handler: (e: { data: string | object }) => void) => void;
         removeEventListener: (event: string, handler: (e: { data: string | object }) => void) => void;
       };
@@ -60,7 +61,7 @@ class NativeBridgeService {
     }
   }
 
-  public sendRequest<T = any>(action: string, payload?: any): Promise<T> {
+  public sendRequest<T = any>(action: string, payload?: any, files?: File[]): Promise<T> {
     return new Promise((resolve, reject) => {
       const id = 'REQ_' + Math.random().toString(36).substring(2, 11) + '_' + Date.now();
 
@@ -73,7 +74,15 @@ class NativeBridgeService {
 
       try {
         const json = JSON.stringify({ id, action, payload });
-        window.chrome!.webview!.postMessage(json);
+        const webview = window.chrome!.webview!;
+        if (files) {
+          if (!webview.postMessageWithAdditionalObjects) {
+            throw new Error('Please update the Microsoft Edge WebView2 Runtime to drop files here, or use Browse.');
+          }
+          webview.postMessageWithAdditionalObjects(json, files);
+        } else {
+          webview.postMessage(json);
+        }
       } catch (err) {
         this.pendingRequests.delete(id);
         reject(err);
@@ -115,6 +124,11 @@ class NativeBridgeService {
 
   public async getClipboardFiles(): Promise<FileItem[]> {
     return this.sendRequest<FileItem[]>('getClipboardFiles');
+  }
+
+  /** A web page cannot read the path of a dropped file, so the file objects are handed to the desktop host. */
+  public async resolveFiles(files: File[]): Promise<FileItem[]> {
+    return this.sendRequest<FileItem[]>('resolveFiles', undefined, files);
   }
 
   public async inspectPaths(paths: string[]): Promise<FileItem[]> {
@@ -202,7 +216,7 @@ class NativeBridgeService {
         { extension: 'docx', label: 'Word (.docx)', category: 'document', description: 'Convert PDF to Word' },
         { extension: 'txt', label: 'Text (.txt)', category: 'document', description: 'Extract plain text' },
         { extension: 'md', label: 'Markdown (.md)', category: 'document', description: 'Extract to Markdown' },
-        { extension: 'html', label: 'HTML (.html)', category: 'web', description: 'Export to HTML page' },
+        { extension: 'html', label: 'HTML (.html)', category: 'document', description: 'Export to HTML page' },
         { extension: 'png', label: 'PNG (.png)', category: 'image', description: 'Extract images as PNG' },
         { extension: 'jpg', label: 'JPEG (.jpg)', category: 'image', description: 'Extract images as JPG' }
       ],
@@ -210,7 +224,7 @@ class NativeBridgeService {
         { extension: 'pdf', label: 'PDF (.pdf)', category: 'document', description: 'Render Word to PDF' },
         { extension: 'txt', label: 'Text (.txt)', category: 'document', description: 'Extract text' },
         { extension: 'md', label: 'Markdown (.md)', category: 'document', description: 'Convert to Markdown' },
-        { extension: 'html', label: 'HTML (.html)', category: 'web', description: 'Generate HTML markup' }
+        { extension: 'html', label: 'HTML (.html)', category: 'document', description: 'Generate HTML markup' }
       ],
       png: [
         { extension: 'jpg', label: 'JPEG (.jpg)', category: 'image', description: 'Convert to JPEG' },
@@ -220,10 +234,10 @@ class NativeBridgeService {
         { extension: 'pdf', label: 'PDF (.pdf)', category: 'document', description: 'Embed into PDF' }
       ],
       csv: [
-        { extension: 'json', label: 'JSON (.json)', category: 'data', description: 'Convert to JSON' },
-        { extension: 'xlsx', label: 'Excel (.xlsx)', category: 'data', description: 'Export to Excel Workbook' },
-        { extension: 'xml', label: 'XML (.xml)', category: 'data', description: 'Convert to XML' },
-        { extension: 'html', label: 'HTML (.html)', category: 'web', description: 'Generate HTML table' },
+        { extension: 'json', label: 'JSON (.json)', category: 'spreadsheet', description: 'Convert to JSON' },
+        { extension: 'xlsx', label: 'Excel (.xlsx)', category: 'spreadsheet', description: 'Export to Excel Workbook' },
+        { extension: 'xml', label: 'XML (.xml)', category: 'spreadsheet', description: 'Convert to XML' },
+        { extension: 'html', label: 'HTML (.html)', category: 'document', description: 'Generate HTML table' },
         { extension: 'pdf', label: 'PDF (.pdf)', category: 'document', description: 'Render table to PDF' }
       ]
     };

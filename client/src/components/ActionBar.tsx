@@ -8,14 +8,25 @@ import {
   FileText,
   Image as ImageIcon,
   Database,
-  Globe,
   Layers,
   Music,
   Video,
   Box,
   Archive,
+  Presentation,
   SlidersHorizontal
 } from 'lucide-react';
+
+const CATEGORY_TABS = [
+  { id: 'document', label: 'Documents', icon: FileText },
+  { id: 'spreadsheet', label: 'Spreadsheets', icon: Database },
+  { id: 'presentation', label: 'Presentations', icon: Presentation },
+  { id: 'image', label: 'Images', icon: ImageIcon },
+  { id: 'audio', label: 'Audio', icon: Music },
+  { id: 'video', label: 'Video', icon: Video },
+  { id: '3d', label: '3D', icon: Box },
+  { id: 'archive', label: 'Archives', icon: Archive },
+];
 
 interface ActionBarProps {
   files: FileItem[];
@@ -41,7 +52,7 @@ export const ActionBar: React.FC<ActionBarProps> = ({
   const count = selectedFiles.length;
 
   const uniqueExtensions = useMemo(() => {
-    return Array.from(new Set(selectedFiles.map((f) => f.extension.replace('.', '').toLowerCase())));
+    return Array.from(new Set(selectedFiles.map((f) => f.extension.replace(/^\./, '').toLowerCase())));
   }, [selectedFiles]);
 
   const isMixedBatch = uniqueExtensions.length > 1;
@@ -53,7 +64,7 @@ export const ActionBar: React.FC<ActionBarProps> = ({
     const targetMap = new Map<string, { option: TargetOption; count: number }>();
 
     for (const file of selectedFiles) {
-      const ext = file.extension.replace('.', '').toLowerCase();
+      const ext = file.extension.replace(/^\./, '').toLowerCase();
       const options = matrix[ext] || [];
 
       for (const opt of options) {
@@ -68,11 +79,12 @@ export const ActionBar: React.FC<ActionBarProps> = ({
     return Array.from(targetMap.values());
   }, [selectedFiles, matrix]);
 
-  // Filter by active category tab
-  const filteredTargets = useMemo(() => {
-    if (activeCategory === 'all') return availableTargets;
-    return availableTargets.filter((item) => item.option.category === activeCategory);
-  }, [availableTargets, activeCategory]);
+  // Only offer tabs that contain something for the current selection
+  const tabs = CATEGORY_TABS.filter((tab) => availableTargets.some((t) => t.option.category === tab.id));
+  const currentCategory = tabs.some((tab) => tab.id === activeCategory) ? activeCategory : 'all';
+  const filteredTargets = currentCategory === 'all'
+    ? availableTargets
+    : availableTargets.filter((t) => t.option.category === currentCategory);
 
   if (count === 0) {
     return (
@@ -84,19 +96,23 @@ export const ActionBar: React.FC<ActionBarProps> = ({
   }
 
   const hasPdf = selectedFiles.some((f) => f.extension.toLowerCase().endsWith('pdf'));
-  const canMerge = count >= 2;
+  const unmergeable = selectedFiles.filter((f) => {
+    const ext = f.extension.replace(/^\./, '').toLowerCase();
+    return ext !== 'pdf' && !(matrix[ext] || []).some((t) => t.extension === 'pdf');
+  });
+  const canMerge = count >= 2 && unmergeable.length === 0;
   const canSplit = count === 1 && hasPdf;
 
   const getCategoryIcon = (cat: string) => {
     switch (cat) {
       case 'document': return <FileText size={18} />;
-      case 'spreadsheet': case 'data': return <Database size={18} />;
+      case 'presentation': return <Presentation size={18} />;
+      case 'spreadsheet': return <Database size={18} />;
       case 'image': case 'raw': return <ImageIcon size={18} />;
       case 'audio': return <Music size={18} />;
       case 'video': return <Video size={18} />;
       case '3d': return <Box size={18} />;
       case 'archive': return <Archive size={18} />;
-      case 'web': return <Globe size={18} />;
       default: return <Sparkles size={18} />;
     }
   };
@@ -106,11 +122,11 @@ export const ActionBar: React.FC<ActionBarProps> = ({
       case 'pdf': return 'target-badge-pdf';
       case 'docx': case 'doc': case 'odt': case 'rtf': return 'target-badge-word';
       case 'png': case 'jpg': case 'jpeg': case 'webp': case 'bmp': case 'gif': case 'ico': case 'tiff': case 'avif': return 'target-badge-img';
-      case 'csv': case 'json': case 'xlsx': case 'xml': case 'tsv': case 'yaml': return 'target-badge-data';
+      case 'csv': case 'json': case 'xlsx': case 'xml': case 'tsv': case 'yaml': case 'jsonl': case 'ods': case 'xls': return 'target-badge-data';
       case 'mp3': case 'wav': case 'flac': case 'aac': case 'ogg': case 'm4a': return 'target-badge-audio';
       case 'mp4': case 'mkv': case 'mov': case 'webm': case 'avi': return 'target-badge-video';
-      case 'zip': case '7z': case 'tar': case 'gz': return 'target-badge-archive';
-      case 'obj': case 'stl': case 'gltf': case 'glb': return 'target-badge-3d';
+      case 'zip': case '7z': case 'tar': case 'tar.gz': case 'tar.bz2': case 'tar.xz': return 'target-badge-archive';
+      case 'obj': case 'stl': case 'gltf': case 'glb': case 'ply': case 'fbx': case 'dae': case '3ds': case '3mf': return 'target-badge-3d';
       default: return 'target-badge-default';
     }
   };
@@ -158,60 +174,21 @@ export const ActionBar: React.FC<ActionBarProps> = ({
         <div className="category-tabs-container">
           <button
             type="button"
-            className={`category-tab-btn ${activeCategory === 'all' ? 'tab-active' : ''}`}
+            className={`category-tab-btn ${currentCategory === 'all' ? 'tab-active' : ''}`}
             onClick={() => setActiveCategory('all')}
           >
             All ({availableTargets.length})
           </button>
-          <button
-            type="button"
-            className={`category-tab-btn ${activeCategory === 'document' ? 'tab-active' : ''}`}
-            onClick={() => setActiveCategory('document')}
-          >
-            <FileText size={13} /> Documents
-          </button>
-          <button
-            type="button"
-            className={`category-tab-btn ${activeCategory === 'image' || activeCategory === 'raw' ? 'tab-active' : ''}`}
-            onClick={() => setActiveCategory('image')}
-          >
-            <ImageIcon size={13} /> Images
-          </button>
-          <button
-            type="button"
-            className={`category-tab-btn ${activeCategory === 'spreadsheet' || activeCategory === 'data' ? 'tab-active' : ''}`}
-            onClick={() => setActiveCategory('spreadsheet')}
-          >
-            <Database size={13} /> Spreadsheets
-          </button>
-          <button
-            type="button"
-            className={`category-tab-btn ${activeCategory === 'audio' ? 'tab-active' : ''}`}
-            onClick={() => setActiveCategory('audio')}
-          >
-            <Music size={13} /> Audio
-          </button>
-          <button
-            type="button"
-            className={`category-tab-btn ${activeCategory === 'video' ? 'tab-active' : ''}`}
-            onClick={() => setActiveCategory('video')}
-          >
-            <Video size={13} /> Video
-          </button>
-          <button
-            type="button"
-            className={`category-tab-btn ${activeCategory === '3d' ? 'tab-active' : ''}`}
-            onClick={() => setActiveCategory('3d')}
-          >
-            <Box size={13} /> 3D
-          </button>
-          <button
-            type="button"
-            className={`category-tab-btn ${activeCategory === 'archive' ? 'tab-active' : ''}`}
-            onClick={() => setActiveCategory('archive')}
-          >
-            <Archive size={13} /> Archives
-          </button>
+          {tabs.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              className={`category-tab-btn ${currentCategory === id ? 'tab-active' : ''}`}
+              onClick={() => setActiveCategory(id)}
+            >
+              <Icon size={13} /> {label}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -219,7 +196,7 @@ export const ActionBar: React.FC<ActionBarProps> = ({
       <div className="target-conversions-section">
         {filteredTargets.length === 0 ? (
           <div className="no-targets-msg">
-            No conversion options available in this category for the selected files.
+            This file type can't be converted with the tools installed on this computer.
           </div>
         ) : (
           <div className="targets-grid">
@@ -266,7 +243,9 @@ export const ActionBar: React.FC<ActionBarProps> = ({
           className="tool-action-btn"
           disabled={isProcessing || !canMerge}
           onClick={onTriggerMerge}
-          title={canMerge ? `Consolidate all ${count} files into 1 unified PDF` : 'Select at least 2 files to merge'}
+          title={canMerge ? `Consolidate all ${count} files into 1 unified PDF` : count < 2
+              ? 'Select at least 2 files to merge'
+              : `These files can't become PDF pages: ${unmergeable.map((f) => f.name).join(', ')}`}
         >
           <GitMerge size={16} className="text-accent" />
           <span>Merge {count} Files to 1 PDF</span>

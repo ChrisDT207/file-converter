@@ -31,7 +31,7 @@ export const MixedBatchModal: React.FC<MixedBatchModalProps> = ({
 
     const groupMap = new Map<string, FileItem[]>();
     for (const file of selectedFiles) {
-      const ext = file.extension.replace('.', '').toLowerCase();
+      const ext = file.extension.replace(/^\./, '').toLowerCase();
       if (!groupMap.has(ext)) {
         groupMap.set(ext, []);
       }

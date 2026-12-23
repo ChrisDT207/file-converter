@@ -79,7 +79,7 @@ export const App: React.FC = () => {
     });
 
     // Dynamic Target Resolution from C# backend
-    const uniqueExts = Array.from(new Set(newItems.map((f) => f.extension.replace('.', '').toLowerCase())));
+    const uniqueExts = Array.from(new Set(newItems.map((f) => f.extension.replace(/^\./, '').toLowerCase())));
     for (const ext of uniqueExts) {
       try {
         const targets = await nativeBridge.getTargetFormats(ext);
@@ -114,60 +114,48 @@ export const App: React.FC = () => {
     }
   };
 
+  const showError = (message: string) => {
+    setConversionResult({
+      jobId: '',
+      success: false,
+      message,
+      generatedFilePaths: [],
+      errors: [],
+      durationMs: 0,
+      processedFilesCount: 0,
+    });
+    setIsConversionModalOpen(true);
+  };
+
+  // Handles both drag-and-drop and paste
   const handleFilesDropped = async (droppedFiles: FileList | File[]) => {
-    const paths: string[] = [];
-    const simulatedItems: FileItem[] = [];
+    const files = Array.from(droppedFiles);
+    if (files.length === 0) return;
 
-    for (let i = 0; i < droppedFiles.length; i++) {
-      const file = droppedFiles[i];
-      const anyFile = file as any;
-      if (anyFile.path) {
-        paths.push(anyFile.path);
-      } else {
-        const ext = '.' + file.name.split('.').pop()?.toLowerCase();
-        let cat: any = 'other';
-        if (ext === '.pdf') cat = 'pdf';
-        else if (['.docx', '.doc', '.odt', '.rtf'].includes(ext)) cat = 'word';
-        else if (['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif', '.ico', '.tiff', '.cr2', '.nef', '.arw'].includes(ext)) cat = 'image';
-        else if (['.txt', '.md', '.log'].includes(ext)) cat = 'text';
-        else if (['.csv', '.json', '.xml', '.xlsx', '.xls', '.yaml'].includes(ext)) cat = 'data';
-        else if (['.html', '.htm'].includes(ext)) cat = 'web';
-
-        simulatedItems.push({
-          id: Math.random().toString(36).substring(2, 9),
-          name: file.name,
-          fullPath: file.name,
-          extension: ext,
-          sizeBytes: file.size,
-          formattedSize: `${(file.size / (1024 * 1024)).toFixed(1)} MB`,
-          category: cat,
-          selected: true,
-        });
-      }
+    if (!nativeBridge.isDesktopEnvironment) {
+      // Browser preview only: there are no real paths to work with
+      await addItemsToQueue(files.map((file) => ({
+        id: Math.random().toString(36).substring(2, 11),
+        name: file.name,
+        fullPath: file.name,
+        extension: '.' + (file.name.split('.').pop()?.toLowerCase() ?? ''),
+        sizeBytes: file.size,
+        formattedSize: `${(file.size / (1024 * 1024)).toFixed(1)} MB`,
+        category: 'other',
+      })));
+      return;
     }
 
-    if (paths.length > 0) {
-      try {
-        const inspected = await nativeBridge.inspectPaths(paths);
-        await addItemsToQueue(inspected);
-      } catch (err) {
-        console.error('Failed to inspect dropped paths', err);
+    try {
+      let items = await nativeBridge.resolveFiles(files);
+      if (items.length === 0) items = await nativeBridge.getClipboardFiles();
+      if (items.length > 0) {
+        await addItemsToQueue(items);
+      } else {
+        showError('That item is not a file on this computer. Save it first, then add the saved file.');
       }
-    } else if (simulatedItems.length > 0) {
-      // In desktop environment, if paths are not directly on File objects (e.g. clipboard paste),
-      // query the native clipboard to resolve real filesystem paths
-      if (nativeBridge.isDesktopEnvironment) {
-        try {
-          const nativeClipboardFiles = await nativeBridge.getClipboardFiles();
-          if (nativeClipboardFiles && nativeClipboardFiles.length > 0) {
-            await addItemsToQueue(nativeClipboardFiles);
-            return;
-          }
-        } catch (err) {
-          console.warn('Native clipboard file lookup fallback:', err);
-        }
-      }
-      await addItemsToQueue(simulatedItems);
+    } catch (err) {
+      showError(err instanceof Error ? err.message : 'The files could not be added.');
     }
   };
 
@@ -197,7 +185,7 @@ export const App: React.FC = () => {
     // Filter to files that actually support this target extension
     const cleanTarget = targetExtension.toLowerCase();
     const convertibleFiles = selectedFiles.filter((f) => {
-      const srcExt = f.extension.replace('.', '').toLowerCase();
+      const srcExt = f.extension.replace(/^\./, '').toLowerCase();
       const available = matrix[srcExt] || [];
       return available.some((opt) => opt.extension.toLowerCase() === cleanTarget);
     });

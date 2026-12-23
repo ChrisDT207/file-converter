@@ -1,4 +1,6 @@
-export type FileCategory = 'pdf' | 'word' | 'image' | 'text' | 'data' | 'web' | 'other';
+export type FileCategory =
+  | 'pdf' | 'word' | 'text' | 'web' | 'data' | 'presentation'
+  | 'image' | 'audio' | 'video' | '3d' | 'archive' | 'other';
 
 export interface FileItem {
   id: string;
@@ -15,7 +17,7 @@ export interface FileItem {
 export interface TargetOption {
   extension: string;
   label: string;
-  category: 'document' | 'image' | 'data' | 'web';
+  category: 'document' | 'spreadsheet' | 'presentation' | 'image' | 'raw' | 'audio' | 'video' | '3d' | 'archive';
   description: string;
 }
 
